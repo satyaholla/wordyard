@@ -1,0 +1,29 @@
+{
+  "name": "word-game",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "wordlists": "node scripts/build-wordlists.mjs",
+    "build:client": "vite build",
+    "dev": "npm run wordlists && npm run db:local && wrangler dev --var DEV_LOGIN:1",
+    "db:local": "wrangler d1 migrations apply DB --local",
+    "types": "wrangler types src/worker/worker-configuration.d.ts",
+    "typecheck": "npm run wordlists && npm run types && tsc -p tsconfig.json && tsc -p src/worker/tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "node": "^24.24.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
+  }
+}

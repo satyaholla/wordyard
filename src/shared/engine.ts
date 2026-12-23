@@ -1,0 +1,331 @@
+// The rules in RULES.md, as pure functions: no I/O, no real clock, no global randomness.
+import { fullBag, RACK_SIZE, rackValue, SIZE } from "./board";
+import { evaluate, RuleError, type Board, type Placement } from "./placement";
+import type { Settings } from "./settings";
+
+export interface Player {
+  id: string;
+  name: string;
+  rack: string[];
+  score: number;
+  /** Total clock used in finished turns. The current turn is counted from turnStartedAt. */
+  usedMs: number;
+  left: null | { how: "resigned" | "time"; at: number };
+}
+
+/** The latest play, while it can still be challenged. */
+export interface Pending {
+  player: number;
+  placements: Placement[];
+  drawn: string[];
+  words: string[];
+  score: number;
+  final: boolean;
+  scorelessBefore: number;
+}
+
+export type LogEntry =
+  | { type: "play"; player: number; words: string[]; score: number }
+  | { type: "exchange"; player: number; count: number }
+  | { type: "pass" | "timeout" | "resigned" | "forfeit" | "accept"; player: number }
+  | { type: "final-invalid"; player: number; words: string[] }
+  | { type: "challenge"; player: number; target: number; success: boolean; penalty: number };
+
+export interface Result {
+  reason: "out" | "scoreless" | "left";
+  /** Player indexes, best first. */
+  ranking: number[];
+  winners: number[];
+  adjustments: { rack: number; overtime: number }[];
+}
+
+export interface GameState {
+  settings: Settings;
+  players: Player[];
+  bag: string[];
+  board: Board;
+  turn: number;
+  turnStartedAt: number;
+  moveDeadline: number | null;
+  pending: Pending | null;
+  scoreless: number;
+  lastPlay: number[];
+  log: LogEntry[];
+  result: Result | null;
+}
+
+export type Action =
+  | { type: "play"; placements: Placement[] }
+  | { type: "exchange"; tiles: string[] }
+  | { type: "pass" | "challenge" | "accept" | "resign" | "extend" };
+
+export interface Context {
+  now: number;
+  isWord: (word: string) => boolean;
+  /** Uniform integer in [0, n). */
+  random: (n: number) => number;
+}
+
+export function newGame(players: { id: string; name: string }[], settings: Settings, ctx: Omit<Context, "isWord">): GameState {
+  const bag = shuffle(fullBag(), ctx.random);
+  const g: GameState = {
+    settings,
+    players: shuffle([...players], ctx.random).map((p) => ({
+      id: p.id, name: p.name, rack: bag.splice(0, RACK_SIZE), score: 0, usedMs: 0, left: null,
+    })),
+    bag,
+    board: Array(SIZE * SIZE).fill(null),
+    turn: 0,
+    turnStartedAt: ctx.now,
+    moveDeadline: null,
+    pending: null,
+    scoreless: 0,
+    lastPlay: [],
+    log: [],
+    result: null,
+  };
+  startTurn(g, 0, ctx.now);
+  return g;
+}
+
+/** Returns the new state, or throws RuleError. The input is never modified. */
+export function act(state: GameState, playerId: string, action: Action, ctx: Context): GameState {
+  const g = advanceClock(state, ctx.now);
+  if (g.result) throw new RuleError("The game is over.");
+  const me = g.players.findIndex((p) => p.id === playerId);
+  if (me < 0 || g.players[me].left) throw new RuleError("You're not playing in this game.");
+
+  if (action.type === "resign") {
+    g.log.push({ type: "resigned", player: me });
+    leave(g, me, "resigned", ctx.now);
+    return g;
+  }
+  if (action.type === "extend") {
+    if (me === g.turn) throw new RuleError("Only opponents can add time.");
+    if (g.moveDeadline === null) throw new RuleError("This game has no per-move clock.");
+    g.moveDeadline += g.settings.extensionSeconds * 1000;
+    return g;
+  }
+
+  if (me !== g.turn) throw new RuleError("It's not your turn.");
+  if (action.type === "challenge") return challenge(g, me, ctx);
+  if (action.type === "accept") {
+    if (!g.pending?.final) throw new RuleError("There's nothing to accept.");
+    g.log.push({ type: "accept", player: me });
+    finish(g, "out", ctx.now, g.pending.player);
+    return g;
+  }
+  if (g.pending?.final) throw new RuleError("Accept or challenge the final play first.");
+
+  const player = g.players[me];
+  switch (action.type) {
+    case "play":
+      return play(g, me, action.placements, ctx);
+    case "exchange": {
+      if (g.bag.length < RACK_SIZE) throw new RuleError(`Exchanging needs at least ${RACK_SIZE} tiles in the bag.`);
+      if (action.tiles.length < 1) throw new RuleError("Choose at least one tile to exchange.");
+      player.rack = without(player.rack, action.tiles);
+      player.rack.push(...g.bag.splice(0, action.tiles.length));
+      g.bag = shuffle([...g.bag, ...action.tiles], ctx.random);
+      g.log.push({ type: "exchange", player: me, count: action.tiles.length });
+      break;
+    }
+    case "pass":
+      g.log.push({ type: "pass", player: me });
+      break;
+  }
+  g.pending = null;
+  endTurn(g, ctx.now, true);
+  return g;
+}
+
+function play(g: GameState, me: number, placements: Placement[], ctx: Context): GameState {
+  const { settings } = g;
+  const player = g.players[me];
+  const { words, score } = evaluate(g.board, placements);
+  const rack = without(player.rack, placements.map((p) => (p.blank ? "?" : p.letter)));
+  const final = g.bag.length === 0 && rack.length === 0;
+  const invalid = words.filter((w) => !ctx.isWord(w));
+
+  if (settings.challenge === "none" && invalid.length)
+    throw new RuleError(`Not in the word list: ${invalid.join(", ")}.`);
+
+  if (settings.challenge === "double" && final && invalid.length) {
+    g.log.push({ type: "final-invalid", player: me, words });
+    g.pending = null;
+    endTurn(g, ctx.now, true);
+    return g;
+  }
+
+  const scorelessBefore = g.scoreless;
+  const drawn = g.bag.splice(0, placements.length);
+  player.rack = [...rack, ...drawn];
+  player.score += score;
+  for (const p of placements) g.board[p.cell] = { letter: p.letter, blank: p.blank };
+  g.lastPlay = placements.map((p) => p.cell);
+  g.log.push({ type: "play", player: me, words, score });
+
+  if (final && settings.challenge !== "points") {
+    g.pending = null;
+    finish(g, "out", ctx.now, me);
+    return g;
+  }
+  g.pending = settings.challenge === "none" ? null : { player: me, placements, drawn, words, score, final, scorelessBefore };
+  endTurn(g, ctx.now, false);
+  return g;
+}
+
+function challenge(g: GameState, me: number, ctx: Context): GameState {
+  const p = g.pending;
+  if (!p) throw new RuleError("There's no play to challenge.");
+  g.pending = null;
+  const success = p.words.some((w) => !ctx.isWord(w));
+  const penalty = !success && g.settings.challenge === "points" ? g.settings.penaltyPoints : 0;
+  g.log.push({ type: "challenge", player: me, target: p.player, success, penalty });
+
+  if (success) {
+    const target = g.players[p.player];
+    target.rack = [...without(target.rack, p.drawn), ...p.placements.map((t) => (t.blank ? "?" : t.letter))];
+    target.score -= p.score;
+    g.bag = shuffle([...g.bag, ...p.drawn], ctx.random);
+    for (const t of p.placements) g.board[t.cell] = null;
+    g.lastPlay = [];
+    // The undone play counts as scoreless. The challenger's own turn carries on.
+    g.scoreless = p.scorelessBefore + 1;
+    if (tooManyScoreless(g)) finish(g, "scoreless", ctx.now);
+    return g;
+  }
+
+  g.players[me].score -= penalty;
+  if (p.final) finish(g, "out", ctx.now, p.player);
+  else if (g.settings.challenge === "double") endTurn(g, ctx.now, true);
+  return g;
+}
+
+/** When the clock will next change the game by itself, if ever. */
+export function nextClockEvent(g: GameState): number | null {
+  if (g.result) return null;
+  return Math.min(forfeitAt(g), g.moveDeadline ?? Infinity);
+}
+
+/** Applies every clock event up to `now`, each at the moment it was due. */
+export function advanceClock(state: GameState, now: number): GameState {
+  const g = structuredClone(state);
+  for (let at = nextClockEvent(g); at !== null && at <= now; at = nextClockEvent(g)) {
+    const player = g.turn;
+    if (forfeitAt(g) <= at) {
+      g.log.push({ type: "forfeit", player });
+      leave(g, player, "time", at);
+    } else {
+      g.log.push({ type: "timeout", player });
+      if (g.pending?.final) finish(g, "out", at, g.pending.player);
+      else {
+        g.pending = null;
+        endTurn(g, at, true);
+      }
+    }
+  }
+  return g;
+}
+
+function forfeitAt(g: GameState): number {
+  const s = g.settings;
+  if (s.clock === "move") return Infinity;
+  const minutes = s.totalMinutes + (s.overtime === "points" ? s.overtimeCapMinutes : 0);
+  return g.turnStartedAt + minutes * 60_000 - g.players[g.turn].usedMs;
+}
+
+function leave(g: GameState, who: number, how: "resigned" | "time", now: number) {
+  g.players[who].left = { how, at: now };
+  const wasTurn = g.turn === who;
+  if (wasTurn && g.pending?.final) return finish(g, "out", now, g.pending.player);
+  if (active(g).length < 2) return finish(g, "left", now);
+  if (wasTurn) {
+    g.pending = null;
+    stopClock(g, now);
+    startTurn(g, nextPlayer(g), now);
+  }
+}
+
+function endTurn(g: GameState, now: number, scoreless: boolean) {
+  g.scoreless = scoreless ? g.scoreless + 1 : 0;
+  if (tooManyScoreless(g)) return finish(g, "scoreless", now);
+  stopClock(g, now);
+  startTurn(g, nextPlayer(g), now);
+}
+
+function startTurn(g: GameState, who: number, now: number) {
+  g.turn = who;
+  g.turnStartedAt = now;
+  g.moveDeadline = g.settings.clock === "total" ? null : now + g.settings.moveSeconds * 1000;
+}
+
+function stopClock(g: GameState, now: number) {
+  g.players[g.turn].usedMs += now - g.turnStartedAt;
+  g.turnStartedAt = now;
+}
+
+function nextPlayer(g: GameState): number {
+  let i = g.turn;
+  do i = (i + 1) % g.players.length;
+  while (g.players[i].left);
+  return i;
+}
+
+function finish(g: GameState, reason: Result["reason"], now: number, wentOut?: number) {
+  stopClock(g, now);
+  g.pending = null;
+  g.moveDeadline = null;
+  const adjustments = g.players.map(() => ({ rack: 0, overtime: 0 }));
+  const playing = active(g);
+
+  if (reason === "scoreless") for (const i of playing) adjustments[i].rack = -rackValue(g.players[i].rack);
+  if (reason === "out" && wentOut !== undefined && !g.players[wentOut].left) {
+    const others = playing.filter((i) => i !== wentOut);
+    const total = others.reduce((sum, i) => sum + rackValue(g.players[i].rack), 0);
+    if (g.players.length === 2) adjustments[wentOut].rack = 2 * total;
+    else {
+      for (const i of others) adjustments[i].rack = -rackValue(g.players[i].rack);
+      adjustments[wentOut].rack = total;
+    }
+  }
+
+  const s = g.settings;
+  g.players.forEach((p, i) => {
+    const over = p.usedMs - s.totalMinutes * 60_000;
+    if (s.clock !== "move" && s.overtime === "points" && over > 0)
+      adjustments[i].overtime = -Math.ceil(over / 60_000) * s.overtimePoints;
+    p.score += adjustments[i].rack + adjustments[i].overtime;
+  });
+
+  // Anyone who left ranks below everyone who stayed; among them, whoever stayed longest is higher.
+  const gone = g.players.map((_, i) => i).filter((i) => g.players[i].left);
+  const ranking = [
+    ...[...playing].sort((a, b) => g.players[b].score - g.players[a].score),
+    ...gone.sort((a, b) => g.players[b].left!.at - g.players[a].left!.at),
+  ];
+  const best = g.players[ranking[0]].score;
+  g.result = { reason, ranking, winners: playing.filter((i) => g.players[i].score === best), adjustments };
+}
+
+const active = (g: GameState) => g.players.map((_, i) => i).filter((i) => !g.players[i].left);
+const tooManyScoreless = (g: GameState) => g.scoreless >= 3 * active(g).length;
+
+/** Removes the given tiles from a rack, or throws if they aren't all there. */
+function without(rack: string[], tiles: string[]): string[] {
+  const rest = [...rack];
+  for (const t of tiles) {
+    const i = rest.indexOf(t);
+    if (i < 0) throw new RuleError("You don't have those tiles.");
+    rest.splice(i, 1);
+  }
+  return rest;
+}
+
+function shuffle<T>(items: T[], random: (n: number) => number): T[] {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = random(i + 1);
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
+}

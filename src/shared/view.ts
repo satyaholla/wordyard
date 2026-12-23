@@ -1,0 +1,56 @@
+// What each player is allowed to see. Racks and the bag never leave the server except through here.
+import type { GameState, LogEntry, Result } from "./engine";
+import type { Board } from "./placement";
+import type { Settings } from "./settings";
+
+export interface GameView {
+  me: number;
+  players: { id: string; name: string; score: number; usedMs: number; tiles: number; left: null | "resigned" | "time"; rack: string[] | null }[];
+  rack: string[];
+  board: Board;
+  bagCount: number;
+  turn: number;
+  turnStartedAt: number;
+  moveDeadline: number | null;
+  pending: { player: number; words: string[]; score: number; final: boolean } | null;
+  lastPlay: number[];
+  log: LogEntry[];
+  result: Result | null;
+}
+
+export interface RoomView {
+  id: string;
+  status: "waiting" | "playing" | "over";
+  hostId: string;
+  rulesetName: string;
+  settings: Settings;
+  maxPlayers: number;
+  hasPassword: boolean;
+  members: { id: string; name: string; online: boolean }[];
+  twoLetterWords: string[] | null;
+  game: GameView | null;
+  serverNow: number;
+}
+
+export type ServerMessage = { type: "room"; room: RoomView } | { type: "error"; message: string } | { type: "closed" };
+
+export function viewFor(g: GameState, userId: string): GameView {
+  const me = g.players.findIndex((p) => p.id === userId);
+  return {
+    me,
+    players: g.players.map((p) => ({
+      id: p.id, name: p.name, score: p.score, usedMs: p.usedMs, tiles: p.rack.length, left: p.left?.how ?? null,
+      rack: g.result ? p.rack : null,
+    })),
+    rack: g.players[me]?.rack ?? [],
+    board: g.board,
+    bagCount: g.bag.length,
+    turn: g.turn,
+    turnStartedAt: g.turnStartedAt,
+    moveDeadline: g.moveDeadline,
+    pending: g.pending && { player: g.pending.player, words: g.pending.words, score: g.pending.score, final: g.pending.final },
+    lastPlay: g.lastPlay,
+    log: g.log,
+    result: g.result,
+  };
+}

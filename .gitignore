@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+# Tournament word lists are proprietary: never commit them. ENABLE is downloaded by scripts/build-wordlists.mjs.
+wordlists/
+src/worker/generated/
+src/worker/worker-configuration.d.ts
