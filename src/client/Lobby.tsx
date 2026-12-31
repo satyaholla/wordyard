@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { MAX_FILE_LENGTH } from "../shared/gamefile";
 import { BUILT_IN_RULESETS, DEFAULT_SETTINGS, WORD_LISTS, type Settings } from "../shared/settings";
+import type { Review } from "../shared/view";
 import { api, APP_NAME, type LobbyGame, type Me, type Ruleset } from "./api";
 import { RulesetFields } from "./RulesetFields";
 import { Dialog, ErrorText, SettingsList } from "./ui";
@@ -17,7 +19,7 @@ const summary = (s: Settings) =>
     { double: "double challenge", points: `${s.penaltyPoints}-point challenge`, none: "no challenges" }[s.challenge],
   ].filter(Boolean).join(", ");
 
-export function Lobby({ me, go, onSignOut }: { me: Me; go: (to: string) => void; onSignOut: () => void }) {
+export function Lobby({ me, go, onReview, onSignOut }: { me: Me; go: (to: string) => void; onReview: (r: Review) => void; onSignOut: () => void }) {
   const [games, setGames] = useState<LobbyGame[] | null>(null);
   const [rulesets, setRulesets] = useState<Ruleset[]>([]);
   const [open, setOpen] = useState<Open | null>(null);
@@ -71,6 +73,7 @@ export function Lobby({ me, go, onSignOut }: { me: Me; go: (to: string) => void;
           {others.length > 0 ? <ul className="rows">{others.map(row)}</ul>
             : <p className="hint">{games ? "No one else is waiting for players. Host a game and send your friends the link." : "Loading…"}</p>}
         </section>
+        <ReviewGame onReview={onReview} />
         <section>
           <div className="heading">
             <h2>Rulesets</h2>
@@ -106,6 +109,39 @@ export function Lobby({ me, go, onSignOut }: { me: Me; go: (to: string) => void;
       )}
       {open?.type === "host" && <HostGame me={me} builtIns={builtIns} rulesets={rulesets} onClose={() => setOpen(null)} go={go} />}
     </>
+  );
+}
+
+function ReviewGame({ onReview }: { onReview: (r: Review) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const upload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setBusy(true);
+    try {
+      // A character takes up to 4 bytes. This avoids reading something huge.
+      if (file.size > MAX_FILE_LENGTH * 4) throw new Error("This isn't a Wordyard game file.");
+      onReview(await api<Review>("POST", "review", { file: await file.text() }));
+    } catch (x) {
+      setError((x as Error).message);
+      setBusy(false);
+      // Otherwise choosing the same file again does nothing.
+      if (input.current) input.current.value = "";
+    }
+  };
+  return (
+    <section>
+      <div className="heading">
+        <h2>Review a game</h2>
+        <button disabled={busy} onClick={() => input.current!.click()}>{busy ? "Opening…" : "Upload a game"}</button>
+        <input ref={input} type="file" hidden accept=".txt,text/plain" aria-label="Game file" onChange={upload} />
+      </div>
+      <p className="hint">When a game ends, you can download it from the results. Upload that file here to replay it.</p>
+      <ErrorText>{error}</ErrorText>
+    </section>
   );
 }
 

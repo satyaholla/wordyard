@@ -72,7 +72,8 @@ export function evaluate(board: Board, placements: Placement[]): Evaluation {
   return { words, score };
 }
 
-function neighbors(c: number): number[] {
+/** The squares next to this one. */
+export function neighbors(c: number): number[] {
   const out: number[] = [];
   if (c >= SIZE) out.push(c - SIZE);
   if (c < SIZE * (SIZE - 1)) out.push(c + SIZE);

@@ -6,6 +6,7 @@
   --muted: #55616e;
   --tile: #26315c;
   --accent: #c2410c;
+  --best: #17784a;
   --word3: #efb03f;
   --word2: #f8dda0;
   --letter3: #62aaa3;
@@ -37,10 +38,11 @@ input:not([type=checkbox]), select { width: 100%; min-height: 40px; padding: 0 1
 label { display: grid; gap: 4px; font-size: .9rem; font-weight: 600; }
 label input, label select { font-weight: 400; font-size: 1rem; }
 label.check { display: flex; align-items: center; gap: 8px; }
-label.check input { width: 18px; height: 18px; accent-color: var(--accent); }
+label.check input { flex: none; width: 18px; height: 18px; accent-color: var(--accent); }
 form { display: grid; gap: 16px; }
 .hint { color: var(--muted); font-size: .9rem; }
 .error { color: #a3180e; font-weight: 600; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .grow { flex: 1; min-width: 0; }
 .offline { color: #a3180e; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -99,7 +101,10 @@ details[open] summary { margin-bottom: 14px; }
 .tile.blank.latest { background: #dfe4f8; }
 .tile.draft { background: var(--accent); cursor: grab; touch-action: none; }
 .tile.blank.draft { background: #fff; color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
-.ghosted { opacity: .3; }
+/* The best play in a replay. Outlined too, so it doesn't rely on color alone. */
+.tile.best { background: var(--best); box-shadow: inset 0 0 0 2px var(--best), inset 0 0 0 3px #fff; }
+.tile.blank.best { background: #fff; color: var(--best); box-shadow: inset 0 0 0 3px var(--best); }
+.lifted-out { visibility: hidden; }
 
 .game { --board: min(100vw - 16px, 100dvh - 260px, 720px); min-height: 100dvh; }
 .game .topbar { padding-block: 4px; }
@@ -127,23 +132,66 @@ details[open] summary { margin-bottom: 14px; }
   width: var(--board); aspect-ratio: 1; display: grid; grid-template-columns: repeat(15, 1fr); grid-template-rows: repeat(15, 1fr);
   gap: 1px; padding: 1px; background: var(--line); border-radius: 6px; font-size: calc(var(--board) / 15 * .58);
 }
-.cell { display: grid; place-items: center; min-width: 0; min-height: 0; background: var(--panel); cursor: pointer; }
+.cell { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; background: var(--panel); cursor: pointer; }
+.cell.fixed { cursor: default; }
 .cell.TW { background: var(--word3); } .cell.DW { background: var(--word2); }
 .cell.TL { background: var(--letter3); } .cell.DL { background: var(--letter2); }
 .bonus { font-size: .55em; font-weight: 600; color: #2b3440; user-select: none; }
 .cursor { width: 100%; height: 100%; display: grid; place-items: center; box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); font-weight: 700; }
+.cell.target { box-shadow: inset 0 0 0 3px var(--accent); }
+/* Sits on the corner where squares meet, or just off it when a neighboring tile is in the way. See badge.ts. */
+.badge {
+  position: absolute; z-index: 4;
+  min-width: 1.5em; padding: 0 .3em; border-radius: 99px; background: var(--ink); color: #fff; box-shadow: 0 0 0 1.5px #fff;
+  font-size: max(11px, .66em); font-weight: 700; line-height: 1.5; text-align: center; font-variant-numeric: tabular-nums;
+  pointer-events: none; user-select: none;
+}
+.badge.corner { top: 0; left: 100%; margin-left: -12%; transform: translateY(-50%); }
+.badge.right { top: 0; left: 100%; }
+.badge.above { bottom: 100%; right: -2px; margin-bottom: -10%; }
+.badge.below { top: 100%; right: -2px; }
 .status { width: var(--board); min-height: 44px; display: grid; gap: 4px; align-items: center; }
 .prompt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .prompt p { flex: 1 1 200px; overflow-wrap: anywhere; }
+.ruling { display: grid; gap: 6px; max-height: 30dvh; overflow: auto; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.ruling p { font-weight: 600; overflow-wrap: anywhere; }
+.definitions { display: grid; gap: 4px; font-size: .95rem; }
+.definitions dt, .definitions dd { display: inline; overflow-wrap: anywhere; }
+.definitions dt { margin-right: 6px; font-weight: 700; color: var(--tile); }
+.definitions .invalid dt { color: #a3180e; text-decoration: line-through; }
+.log .definitions { margin-top: 4px; color: var(--muted); font-size: .9rem; }
 .outcome { display: grid; gap: 6px; }
 .outcome h2 { font-size: 1.5rem; }
 .outcome ol { padding-left: 1.4em; }
 .rack { width: var(--board); display: flex; justify-content: center; gap: 5px; min-height: 60px; padding: 5px; background: #cfd9dd; border-radius: 10px; }
-.rack button { flex: 0 1 50px; min-width: 0; height: 50px; min-height: 0; padding: 0; border: 0; background: none; font-size: 26px; touch-action: none; cursor: grab; }
+/* Tile size and gap must match rack.ts. */
+.rack button { flex: 0 0 min(50px, (100% - 30px) / 7); min-width: 0; height: 50px; min-height: 0; padding: 0; border: 0; background: none; font-size: 26px; touch-action: none; cursor: grab; }
 .rack button[aria-pressed=true] .tile { background: var(--accent); }
 .rack button[aria-pressed=true] .tile.blank { background: #fff; box-shadow: inset 0 0 0 4px var(--accent); }
-.table .buttons { justify-content: center; }
-.drag { position: fixed; z-index: 10; width: 50px; height: 50px; font-size: 26px; transform: translate(-50%, -70%); pointer-events: none; }
+.rack > .tile { flex: 0 0 min(50px, (100% - 30px) / 7); height: 50px; font-size: 26px; }
+.replay-controls { width: var(--board); display: flex; align-items: center; gap: 6px; }
+.replay-controls input { flex: 1; min-width: 0; min-height: 40px; padding: 0; accent-color: var(--accent); }
+.replay-controls button { flex: none; min-width: 44px; padding: 0 10px; font-size: 1.1rem; }
+.game.replay .topbar { gap: 12px; }
+.replay .status { min-height: 5.8em; align-content: start; align-items: start; }
+.whose-turn { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 16px; }
+.best-text { color: var(--best); font-weight: 600; overflow-wrap: anywhere; }
+.badge.best { background: var(--best); }
+.replay .known { min-height: 30px; }
+.outcome + .buttons { justify-content: flex-start; margin-top: 6px; }
+.log button { display: block; width: 100%; min-height: 0; padding: 6px 8px; border: 0; border-radius: 6px; background: none; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.log button:hover { background: var(--panel); }
+.log button[aria-current] { background: var(--panel); box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
+.log li:has(> button) { padding: 2px 0; }
+.log li > button + .definitions { padding: 0 8px 4px; }
+.table > .buttons { justify-content: center; }
+.table .play { min-width: 124px; }
+.play b { font-size: 1.2em; font-variant-numeric: tabular-nums; }
+.drag { position: fixed; left: 0; top: 0; z-index: 10; font-size: 26px; pointer-events: none; }
+.drag > div { height: 100%; transform: translateY(var(--lift)) scale(1.08); animation: pick-up .14s ease-out; }
+.drag .tile { box-shadow: 0 8px 16px rgb(20 28 40 / .35); }
+.drag .tile.blank { box-shadow: inset 0 0 0 2px var(--tile), 0 8px 16px rgb(20 28 40 / .35); }
+@keyframes pick-up { from { transform: scale(var(--from)); } }
 .log { padding: 16px; }
 .log ol { list-style: none; margin-top: 8px; font-size: .95rem; }
 .log li { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
@@ -151,6 +199,9 @@ details[open] summary { margin-bottom: 14px; }
 @media (max-width: 480px) {
   .game .topbar { flex-wrap: wrap; gap: 0; padding-inline: 6px; }
   .game .topbar button { padding: 0 6px; font-size: .95rem; }
+  .table .buttons { gap: 6px; }
+  .table .buttons button { padding: 0 10px; font-size: .95rem; }
+  .table .play { min-width: 108px; }
 }
 @media (min-width: 960px) {
   .game { --board: min(100vw - 380px, 100dvh - 296px, 760px); display: grid; grid-template-columns: 1fr 320px; grid-template-rows: auto auto 1fr; column-gap: 16px; }
@@ -159,4 +210,9 @@ details[open] summary { margin-bottom: 14px; }
   .players { grid-column: 2; grid-row: 2; flex-direction: column; padding: 12px 16px 0 0; }
   .players li { flex: none; }
   .log { grid-column: 2; grid-row: 3; padding-left: 0; max-height: 55dvh; overflow: auto; }
+  /* The moves are next to the board here and show the same thing, so this is only for screen readers. */
+  .ruling { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drag > div { animation: none; }
 }

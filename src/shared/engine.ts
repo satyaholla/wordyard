@@ -1,7 +1,8 @@
 // The rules in RULES.md, as pure functions: no I/O, no real clock, no global randomness.
 import { fullBag, RACK_SIZE, rackValue, SIZE } from "./board";
 import { evaluate, RuleError, type Board, type Placement } from "./placement";
-import type { Settings } from "./settings";
+import { snapshot, type Moment } from "./replay";
+import { exchangeLimit, type Settings } from "./settings";
 
 export interface Player {
   id: string;
@@ -24,12 +25,15 @@ export interface Pending {
   scorelessBefore: number;
 }
 
+/** A word from a challenged play. `text` is null if it's invalid, or valid but without a known definition. */
+export interface Definition { word: string; valid: boolean; text: string | null }
+
 export type LogEntry =
   | { type: "play"; player: number; words: string[]; score: number }
   | { type: "exchange"; player: number; count: number }
   | { type: "pass" | "timeout" | "resigned" | "forfeit" | "accept"; player: number }
-  | { type: "final-invalid"; player: number; words: string[] }
-  | { type: "challenge"; player: number; target: number; success: boolean; penalty: number };
+  | { type: "final-invalid"; player: number; words: string[]; placements: Placement[] }
+  | { type: "challenge"; player: number; target: number; success: boolean; penalty: number; definitions?: Definition[] };
 
 export interface Result {
   reason: "out" | "scoreless" | "left";
@@ -51,6 +55,8 @@ export interface GameState {
   scoreless: number;
   lastPlay: number[];
   log: LogEntry[];
+  /** The position at the start, then after each log entry. Missing from games started before replays were added. */
+  history?: Moment[];
   result: Result | null;
 }
 
@@ -59,14 +65,19 @@ export type Action =
   | { type: "exchange"; tiles: string[] }
   | { type: "pass" | "challenge" | "accept" | "resign" | "extend" };
 
+/** Anything that adds to the log. Running out of time isn't a player's choice, so it isn't an Action. */
+export type Move = Action | { type: "timeout" } | { type: "forfeit" };
+
 export interface Context {
   now: number;
   isWord: (word: string) => boolean;
+  /** A valid word's meaning, if known. */
+  define: (word: string) => string | null;
   /** Uniform integer in [0, n). */
   random: (n: number) => number;
 }
 
-export function newGame(players: { id: string; name: string }[], settings: Settings, ctx: Omit<Context, "isWord">): GameState {
+export function newGame(players: { id: string; name: string }[], settings: Settings, ctx: Pick<Context, "now" | "random">): GameState {
   const bag = shuffle(fullBag(), ctx.random);
   const g: GameState = {
     settings,
@@ -82,15 +93,30 @@ export function newGame(players: { id: string; name: string }[], settings: Setti
     scoreless: 0,
     lastPlay: [],
     log: [],
+    history: [],
     result: null,
   };
   startTurn(g, 0, ctx.now);
+  record(g);
   return g;
 }
 
 /** Returns the new state, or throws RuleError. The input is never modified. */
 export function act(state: GameState, playerId: string, action: Action, ctx: Context): GameState {
   const g = advanceClock(state, ctx.now);
+  step(g, playerId, action, ctx);
+  return g;
+}
+
+/** Makes one move without checking the clock first. Changes `g`, so apart from rebuilding saved games, use `act`. */
+export function step(g: GameState, playerId: string, move: Move, ctx: Context) {
+  if (move.type !== "timeout" && move.type !== "forfeit") apply(g, playerId, move, ctx);
+  else if (g.result || g.players[g.turn].id !== playerId) throw new RuleError("It's not your turn.");
+  else runOut(g, move.type, ctx.now);
+  record(g);
+}
+
+function apply(g: GameState, playerId: string, action: Action, ctx: Context) {
   if (g.result) throw new RuleError("The game is over.");
   const me = g.players.findIndex((p) => p.id === playerId);
   if (me < 0 || g.players[me].left) throw new RuleError("You're not playing in this game.");
@@ -98,13 +124,13 @@ export function act(state: GameState, playerId: string, action: Action, ctx: Con
   if (action.type === "resign") {
     g.log.push({ type: "resigned", player: me });
     leave(g, me, "resigned", ctx.now);
-    return g;
+    return;
   }
   if (action.type === "extend") {
     if (me === g.turn) throw new RuleError("Only opponents can add time.");
     if (g.moveDeadline === null) throw new RuleError("This game has no per-move clock.");
     g.moveDeadline += g.settings.extensionSeconds * 1000;
-    return g;
+    return;
   }
 
   if (me !== g.turn) throw new RuleError("It's not your turn.");
@@ -113,7 +139,7 @@ export function act(state: GameState, playerId: string, action: Action, ctx: Con
     if (!g.pending?.final) throw new RuleError("There's nothing to accept.");
     g.log.push({ type: "accept", player: me });
     finish(g, "out", ctx.now, g.pending.player);
-    return g;
+    return;
   }
   if (g.pending?.final) throw new RuleError("Accept or challenge the final play first.");
 
@@ -122,8 +148,10 @@ export function act(state: GameState, playerId: string, action: Action, ctx: Con
     case "play":
       return play(g, me, action.placements, ctx);
     case "exchange": {
-      if (g.bag.length < RACK_SIZE) throw new RuleError(`Exchanging needs at least ${RACK_SIZE} tiles in the bag.`);
+      const limit = exchangeLimit(g.settings, g.bag.length);
+      if (!limit) throw new RuleError(g.settings.lowBagExchange ? "The bag is empty." : `Exchanging needs at least ${RACK_SIZE} tiles in the bag.`);
       if (action.tiles.length < 1) throw new RuleError("Choose at least one tile to exchange.");
+      if (action.tiles.length > limit) throw new RuleError(`You can exchange up to ${limit} ${limit === 1 ? "tile" : "tiles"} right now.`);
       player.rack = without(player.rack, action.tiles);
       player.rack.push(...g.bag.splice(0, action.tiles.length));
       g.bag = shuffle([...g.bag, ...action.tiles], ctx.random);
@@ -136,10 +164,9 @@ export function act(state: GameState, playerId: string, action: Action, ctx: Con
   }
   g.pending = null;
   endTurn(g, ctx.now, true);
-  return g;
 }
 
-function play(g: GameState, me: number, placements: Placement[], ctx: Context): GameState {
+function play(g: GameState, me: number, placements: Placement[], ctx: Context) {
   const { settings } = g;
   const player = g.players[me];
   const { words, score } = evaluate(g.board, placements);
@@ -151,10 +178,10 @@ function play(g: GameState, me: number, placements: Placement[], ctx: Context): 
     throw new RuleError(`Not in the word list: ${invalid.join(", ")}.`);
 
   if (settings.challenge === "double" && final && invalid.length) {
-    g.log.push({ type: "final-invalid", player: me, words });
+    g.log.push({ type: "final-invalid", player: me, words, placements });
     g.pending = null;
     endTurn(g, ctx.now, true);
-    return g;
+    return;
   }
 
   const scorelessBefore = g.scoreless;
@@ -168,20 +195,23 @@ function play(g: GameState, me: number, placements: Placement[], ctx: Context): 
   if (final && settings.challenge !== "points") {
     g.pending = null;
     finish(g, "out", ctx.now, me);
-    return g;
+    return;
   }
   g.pending = settings.challenge === "none" ? null : { player: me, placements, drawn, words, score, final, scorelessBefore };
   endTurn(g, ctx.now, false);
-  return g;
 }
 
-function challenge(g: GameState, me: number, ctx: Context): GameState {
+function challenge(g: GameState, me: number, ctx: Context) {
   const p = g.pending;
   if (!p) throw new RuleError("There's no play to challenge.");
   g.pending = null;
   const success = p.words.some((w) => !ctx.isWord(w));
   const penalty = !success && g.settings.challenge === "points" ? g.settings.penaltyPoints : 0;
-  g.log.push({ type: "challenge", player: me, target: p.player, success, penalty });
+  const definitions = g.settings.showDefinitions ? [...new Set(p.words)].map((word): Definition => {
+    const valid = ctx.isWord(word);
+    return { word, valid, text: valid ? ctx.define(word) : null };
+  }) : undefined;
+  g.log.push({ type: "challenge", player: me, target: p.player, success, penalty, ...(definitions && { definitions }) });
 
   if (success) {
     const target = g.players[p.player];
@@ -193,13 +223,17 @@ function challenge(g: GameState, me: number, ctx: Context): GameState {
     // The undone play counts as scoreless. The challenger's own turn carries on.
     g.scoreless = p.scorelessBefore + 1;
     if (tooManyScoreless(g)) finish(g, "scoreless", ctx.now);
-    return g;
+    return;
   }
 
   g.players[me].score -= penalty;
   if (p.final) finish(g, "out", ctx.now, p.player);
   else if (g.settings.challenge === "double") endTurn(g, ctx.now, true);
-  return g;
+}
+
+/** Keeps the position after each new log entry, for replays. */
+function record(g: GameState) {
+  if (g.history && g.history.length <= g.log.length) g.history.push(snapshot(g));
 }
 
 /** When the clock will next change the game by itself, if ever. */
@@ -212,20 +246,22 @@ export function nextClockEvent(g: GameState): number | null {
 export function advanceClock(state: GameState, now: number): GameState {
   const g = structuredClone(state);
   for (let at = nextClockEvent(g); at !== null && at <= now; at = nextClockEvent(g)) {
-    const player = g.turn;
-    if (forfeitAt(g) <= at) {
-      g.log.push({ type: "forfeit", player });
-      leave(g, player, "time", at);
-    } else {
-      g.log.push({ type: "timeout", player });
-      if (g.pending?.final) finish(g, "out", at, g.pending.player);
-      else {
-        g.pending = null;
-        endTurn(g, at, true);
-      }
-    }
+    runOut(g, forfeitAt(g) <= at ? "forfeit" : "timeout", at);
+    record(g);
   }
   return g;
+}
+
+/** The current player is out of time, either for the game or for this move. */
+function runOut(g: GameState, type: "forfeit" | "timeout", at: number) {
+  const player = g.turn;
+  g.log.push({ type, player });
+  if (type === "forfeit") leave(g, player, "time", at);
+  else if (g.pending?.final) finish(g, "out", at, g.pending.player);
+  else {
+    g.pending = null;
+    endTurn(g, at, true);
+  }
 }
 
 function forfeitAt(g: GameState): number {

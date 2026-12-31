@@ -2,12 +2,16 @@ import { useCallback, useEffect, useState } from "react";
 import { api, APP_NAME, type Me } from "./api";
 import { Lobby } from "./Lobby";
 import { GamePage } from "./GamePage";
+import { Replay } from "./Replay";
+import { WORD_LISTS } from "../shared/settings";
+import type { Review } from "../shared/view";
 import { ErrorText } from "./ui";
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [path, setPath] = useState(location.pathname);
+  const [review, setReview] = useState<Review | null>(null);
 
   const load = useCallback(() => {
     setError(null);
@@ -31,7 +35,16 @@ export function App() {
 
   const gameId = path.match(/^\/game\/(\w+)$/)?.[1];
   if (gameId) return <GamePage key={gameId} id={gameId} userId={me.user.id} go={go} />;
-  return <Lobby me={me} go={go} onSignOut={() => api("POST", "logout").then(load, (e) => setError(e.message))} />;
+  if (path === "/review" && review) {
+    return (
+      <Replay settings={review.settings} game={review.game} history={review.game.history!} onClose={() => go("/")}
+        loadBest={async () => {
+          if (!review.best) throw new Error(`Best plays aren't available, because this site doesn't have the ${WORD_LISTS[review.settings.wordList]} word list.`);
+          return review.best;
+        }} />
+    );
+  }
+  return <Lobby me={me} go={go} onReview={(r) => { setReview(r); go("/review"); }} onSignOut={() => api("POST", "logout").then(load, (e) => setError(e.message))} />;
 }
 
 function Login({ me, onDone }: { me: Me; onDone: () => void }) {

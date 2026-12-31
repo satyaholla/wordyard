@@ -1,16 +1,30 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { BONUSES, CENTER, LETTER_VALUES, RACK_SIZE, SIZE, unseenTiles } from "../shared/board";
-import type { Action, LogEntry } from "../shared/engine";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { BONUSES, CENTER, RACK_SIZE, SIZE, unseenTiles } from "../shared/board";
+import type { Action } from "../shared/engine";
 import { evaluate } from "../shared/placement";
+import { exchangeLimit, WORD_LISTS } from "../shared/settings";
 import type { GameView, RoomView } from "../shared/view";
+import { placeBadge } from "./badge";
+import { downloadGame } from "./download";
+import { BONUS_LABEL, Definitions, describe, formatTime, Outcome, TileFace } from "./parts";
+import { moveToSlot, shifts, slotAt, slotPitch, TILE_HEIGHT, tileWidth } from "./rack";
 import { Dialog, SettingsList } from "./ui";
 import type { useRoom } from "./useRoom";
+import { useTileMotion } from "./useTileMotion";
 
 interface RackTile { id: number; letter: string }
 interface Draft { tile: number; cell: number; letter: string; blank: boolean }
-interface Drag { tile: number; startX: number; startY: number; x: number; y: number; moved: boolean }
+/** What a dragged tile is over: a gap in the rack, or a square on the board. */
+type Over = { slot: number; cell?: undefined } | { cell: number; slot?: undefined } | null;
+/** A tile being dragged. Its position isn't here, so moving it doesn't redraw the game. */
+interface Drag { tile: number; over: Over; width: number; pitch: number; style: CSSProperties }
+/** A pointer held down on a tile. It becomes a drag once it moves. */
+interface Press {
+  tile: number; pointerId: number; startX: number; startY: number; x: number; y: number;
+  /** Where on the tile it was grabbed, how far the tile rises, and its size then compared with a rack tile. */
+  grabX: number; grabY: number; lift: number; scale: number; width: number; pitch: number; moved: boolean;
+}
 
-const BONUS_LABEL = { TW: "3W", DW: "2W", TL: "3L", DL: "2L" };
 const LETTERS = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 let nextTileId = 1;
 
@@ -25,8 +39,8 @@ function reconcile(current: RackTile[], rack: string[]): RackTile[] {
   return [...kept, ...incoming.map((letter) => ({ id: nextTileId++, letter }))];
 }
 
-export function Game({ live, room, game, go }: {
-  live: ReturnType<typeof useRoom>; room: RoomView; game: GameView; go: (to: string) => void;
+export function Game({ live, room, game, go, onReplay }: {
+  live: ReturnType<typeof useRoom>; room: RoomView; game: GameView; go: (to: string) => void; onReplay: () => void;
 }) {
   const { send, connected, error, clockOffset } = live;
   const [tiles, setTiles] = useState<RackTile[]>(() => reconcile([], game.rack));
@@ -41,11 +55,16 @@ export function Game({ live, room, game, go }: {
 
   const myTurn = !game.result && game.turn === game.me;
   const mustDecide = myTurn && !!game.pending?.final;
+  const canExchange = exchangeLimit(room.settings, game.bagCount);
   const opponents = game.players.filter((_, i) => i !== game.me);
   const name = (i: number) => (i === game.me ? "You" : game.players[i].name);
 
   const rackKey = [...game.rack].sort().join("");
-  useEffect(() => setTiles((t) => reconcile(t, game.rack)), [rackKey]);
+  useEffect(() => {
+    // Played tiles are gone, even if the same letter was drawn again.
+    const played = new Set(draft.filter((d) => game.board[d.cell]).map((d) => d.tile));
+    setTiles((t) => reconcile(t.filter((x) => !played.has(x.id)), game.rack));
+  }, [rackKey]);
   // Drop drafted tiles that were played, taken back, or covered by someone else's play.
   useEffect(() => setDraft((d) => {
     const next = d.filter((p) => tiles.some((t) => t.id === p.tile) && !game.board[p.cell]);
@@ -88,7 +107,8 @@ export function Game({ live, room, game, go }: {
   };
 
   const clickTile = (id: number) => {
-    if (exchange) return setExchange(exchange.includes(id) ? exchange.filter((t) => t !== id) : [...exchange, id]);
+    if (exchange?.includes(id)) return setExchange(exchange.filter((t) => t !== id));
+    if (exchange) return exchange.length < canExchange ? setExchange([...exchange, id]) : undefined;
     if (draft.some((d) => d.tile === id)) return recall(id);
     setSelected(selected === id ? null : id);
   };
@@ -98,42 +118,65 @@ export function Game({ live, room, game, go }: {
     setCursor((c) => (c?.cell === cell ? { cell, down: !c.down } : { cell, down: c?.down ?? false }));
   };
 
-  const drop = (d: Drag) => {
-    const target = document.elementFromPoint(d.x, d.y);
-    const cell = target?.closest<HTMLElement>("[data-cell]");
-    if (cell) return place(d.tile, Number(cell.dataset.cell));
-    if (!target?.closest("[data-rack]")) return;
-    recall(d.tile);
-    const over = Number(target.closest<HTMLElement>("[data-tile]")?.dataset.tile);
-    setTiles((all) => {
-      const from = all.findIndex((t) => t.id === d.tile);
-      const to = all.findIndex((t) => t.id === over);
-      const next = [...all];
-      const [moved] = next.splice(from, 1);
-      next.splice(to < 0 ? next.length : to, 0, moved);
-      return next;
-    });
+  const table = useRef<HTMLDivElement>(null);
+  const rack = useRef<HTMLDivElement>(null);
+  const float = useRef<HTMLDivElement>(null);
+  const press = useRef<Press | null>(null);
+  const released = useRef<Parameters<typeof useTileMotion>[1]["current"]>(null);
+  useTileMotion(table, released);
+
+  const isFree = (cell: number, tile: number) => !game.board[cell] && !draft.some((d) => d.cell === cell && d.tile !== tile);
+  /** The tile lands where it looks like it will, so this goes by the tile's center and not the pointer. */
+  const locate = (p: Press): Over => {
+    const x = p.x - p.grabX + p.width / 2;
+    const y = p.y - p.grabY - p.lift + TILE_HEIGHT / 2;
+    const r = rack.current?.getBoundingClientRect();
+    const near = (v: number, from: number, to: number, margin: number) => v > from - margin && v < to + margin;
+    // A tile raised above a finger is still over the rack while the finger is.
+    if (r && near(x, r.left, r.right, 30) && (near(y, r.top, r.bottom, 12) || near(p.y, r.top, r.bottom, 12)))
+      return { slot: slotAt(x - (r.left + r.right) / 2, inRack.filter((t) => t.id !== p.tile).length + 1, p.pitch) };
+    const cell = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-cell]");
+    return cell && !exchange ? { cell: Number(cell.dataset.cell) } : null;
   };
-  const latest = useRef({ drop, clickTile });
-  latest.current = { drop, clickTile };
-  const dragging = drag !== null;
-  const dragRef = useRef<Drag | null>(null);
+  const drop = (p: Press) => {
+    const over = locate(p);
+    if (over?.cell !== undefined) return place(p.tile, over.cell);
+    if (!over) return;
+    recall(p.tile);
+    setTiles((all) => moveToSlot(all, p.tile, over.slot, (t) => !draft.some((d) => d.tile === t.id)));
+  };
+  const moveFloat = () => {
+    const p = press.current;
+    if (p && float.current) float.current.style.transform = `translate(${p.x - p.grabX}px, ${p.y - p.grabY}px)`;
+  };
+  useLayoutEffect(moveFloat);
+  const latest = useRef({ drop, clickTile, locate });
+  latest.current = { drop, clickTile, locate };
   useEffect(() => {
-    if (!dragging) return;
     const move = (e: PointerEvent) => {
-      const d = dragRef.current;
-      if (!d) return;
-      const moved = d.moved || Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 6;
-      dragRef.current = { ...d, x: e.clientX, y: e.clientY, moved };
-      setDrag(dragRef.current);
+      const p = press.current;
+      if (p?.pointerId !== e.pointerId) return;
+      p.x = e.clientX;
+      p.y = e.clientY;
+      p.moved ||= Math.hypot(p.x - p.startX, p.y - p.startY) > 6;
+      if (!p.moved) return;
+      moveFloat();
+      const over = latest.current.locate(p);
+      setDrag((d) => (d && d.over?.slot === over?.slot && d.over?.cell === over?.cell ? d : {
+        tile: p.tile, over, width: p.width, pitch: p.pitch,
+        style: { transformOrigin: `${p.grabX}px ${p.grabY}px`, "--lift": `${-p.lift}px`, "--from": p.scale } as CSSProperties,
+      }));
     };
     const end = (e: PointerEvent) => {
-      const d = dragRef.current;
-      dragRef.current = null;
+      const p = press.current;
+      if (p?.pointerId !== e.pointerId) return;
+      press.current = null;
+      const r = float.current?.firstElementChild?.getBoundingClientRect();
+      if (r) released.current = { tile: p.tile, at: { x: r.left, y: r.top, w: r.width, h: r.height } };
       setDrag(null);
-      if (!d || e.type === "pointercancel") return;
-      if (d.moved) latest.current.drop({ ...d, x: e.clientX, y: e.clientY });
-      else latest.current.clickTile(d.tile);
+      if (e.type === "pointercancel") return;
+      if (p.moved) latest.current.drop({ ...p, x: e.clientX, y: e.clientY });
+      else latest.current.clickTile(p.tile);
     };
     addEventListener("pointermove", move);
     addEventListener("pointerup", end);
@@ -143,18 +186,30 @@ export function Game({ live, room, game, go }: {
       removeEventListener("pointerup", end);
       removeEventListener("pointercancel", end);
     };
-  }, [dragging]);
+  }, []);
   const startDrag = (tile: number) => (e: ReactPointerEvent) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.isPrimary || !rack.current) return;
     e.preventDefault();
     (e.target as Element).releasePointerCapture?.(e.pointerId);
-    dragRef.current = { tile, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, moved: false };
-    setDrag(dragRef.current);
+    const r = e.currentTarget.getBoundingClientRect();
+    const style = getComputedStyle(rack.current);
+    const inner = rack.current.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const width = tileWidth(inner);
+    press.current = {
+      tile, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY,
+      grabX: ((e.clientX - r.left) / r.width) * width, grabY: ((e.clientY - r.top) / r.height) * TILE_HEIGHT,
+      lift: e.pointerType === "touch" ? 40 : 0, scale: r.width / width, width, pitch: slotPitch(inner), moved: false,
+    };
   };
+  // The tile being dragged can disappear, for example if the game ends.
+  const dragGone = !!drag && (!tileById(drag.tile) || !!game.result);
+  useEffect(() => {
+    if (dragGone) { press.current = null; setDrag(null); }
+  }, [dragGone]);
 
   // Typing: click a square, then type. Clicking it again switches direction.
   const onKey = (e: KeyboardEvent) => {
-    if (e.metaKey || e.ctrlKey || e.altKey || panel || blankAt || exchange || game.result) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || drag || panel || blankAt || exchange || game.result) return;
     if ((e.target as Element).closest("input, select, textarea, dialog")) return;
     const free = (c: number) => !game.board[c] && !draft.some((d) => d.cell === c);
     const move = (from: number, step: number) => {
@@ -195,9 +250,16 @@ export function Game({ live, room, game, go }: {
     return () => removeEventListener("keydown", handler);
   }, []);
 
-  const dragged = drag?.moved ? tileById(drag.tile) : null;
+  const dragged = drag ? tileById(drag.tile) : null;
+  const aside = drag && shifts(inRack.map((t) => t.id), drag.tile, drag.over?.slot ?? null);
+  const target = drag?.over?.cell !== undefined && isFree(drag.over.cell, drag.tile) ? drag.over.cell : null;
+  // No score while a placed tile is being held, since the play is changing.
+  const score = preview && !preview.problem && !draft.some((d) => d.tile === dragged?.id) ? preview.score : null;
+  const badge = score === null ? null : placeBadge(game.board, draft.map((d) => d.cell));
   const problem = !connected ? "Reconnecting…" : error?.message ?? null;
   const pending = game.pending;
+  const wordList = WORD_LISTS[room.settings.wordList];
+  const latestMove = game.log.at(-1);
 
   return (
     <div className="game">
@@ -214,19 +276,20 @@ export function Game({ live, room, game, go }: {
 
       <Scoreboard room={room} game={game} clockOffset={clockOffset} />
 
-      <div className="table">
+      <div className="table" ref={table}>
         <div className="board" role="group" aria-label="Board">
           {BONUSES.map((bonus, cell) => {
             const played = game.board[cell];
             const mine = draft.find((d) => d.cell === cell);
             const label = `Row ${Math.floor(cell / SIZE) + 1}, column ${(cell % SIZE) + 1}`;
             return (
-              <div key={cell} data-cell={cell} className={`cell ${bonus ?? ""}`} onClick={() => !mine && clickCell(cell)}
+              <div key={cell} data-cell={cell} className={`cell ${bonus ?? ""} ${target === cell ? "target" : ""}`} onClick={() => !mine && clickCell(cell)}
                 aria-label={played || mine ? `${label}: ${(played ?? mine)!.letter}` : label}>
                 {played ? <TileFace letter={played.letter} blank={played.blank} className={game.lastPlay.includes(cell) ? "latest" : ""} />
-                  : mine ? <TileFace letter={mine.letter} blank={mine.blank} className={`draft ${dragged?.id === mine.tile ? "ghosted" : ""}`} onPointerDown={startDrag(mine.tile)} />
+                  : mine ? <TileFace key={mine.tile} id={mine.tile} letter={mine.letter} blank={mine.blank} className={`draft ${dragged?.id === mine.tile ? "lifted-out" : ""}`} onPointerDown={startDrag(mine.tile)} />
                   : cursor?.cell === cell ? <span className="cursor">{cursor.down ? "↓" : "→"}</span>
                   : bonus && <span className="bonus">{cell === CENTER ? "★" : BONUS_LABEL[bonus]}</span>}
+                {badge?.cell === cell && <span aria-hidden className={`badge ${badge.spot}`}>{score}</span>}
               </div>
             );
           })}
@@ -234,6 +297,18 @@ export function Game({ live, room, game, go }: {
 
         <div className="status" aria-live="polite">
           {game.result && <Outcome game={game} name={name} />}
+          {game.history && (
+            <div className="buttons">
+              <button className="primary" onClick={onReplay}>Replay game</button>
+              <button onClick={() => downloadGame(room, game, game.history!)}>Download game</button>
+            </div>
+          )}
+          {latestMove?.type === "challenge" && latestMove.definitions && (
+            <div className="ruling">
+              <p>{describe(latestMove, name)}.</p>
+              <Definitions words={latestMove.definitions} wordList={wordList} />
+            </div>
+          )}
           {pending && myTurn && (
             <div className="prompt">
               <p><strong>{name(pending.player)}</strong> played {pending.words.join(", ")} for {pending.score}.
@@ -244,17 +319,19 @@ export function Game({ live, room, game, go }: {
           )}
           {problem ? <p className="error">{problem}</p>
             : game.result || mustDecide ? null
-            : exchange ? <p>Choose the tiles to exchange.</p>
-            : preview ? <p>{preview.problem ?? <>This play scores <strong>{preview.score}</strong>.</>}</p>
+            : exchange ? <p>{canExchange < RACK_SIZE ? `Choose up to ${canExchange} ${canExchange === 1 ? "tile" : "tiles"} to exchange.` : "Choose the tiles to exchange."}</p>
+            : preview?.problem ? <p>{preview.problem}</p>
+            : preview ? <p className="sr-only">This play scores {preview.score}.</p>
             : <p>{!myTurn ? `${name(game.turn)}'s turn.` : pending ? "Challenge, or make your move." : "Your turn. Drag tiles to the board, or click a square and type."}</p>}
         </div>
 
         {!game.result && !game.players[game.me].left && <>
-          <div className="rack" data-rack>
+          <div className="rack" ref={rack}>
             {inRack.map((t) => (
               <button key={t.id} data-tile={t.id} aria-pressed={selected === t.id || !!exchange?.includes(t.id)}
                 aria-label={t.letter === "?" ? "Blank tile" : `Tile ${t.letter}`}
-                className={dragged?.id === t.id ? "ghosted" : ""} onPointerDown={startDrag(t.id)}
+                className={dragged?.id === t.id ? "lifted-out" : ""} onPointerDown={startDrag(t.id)}
+                style={aside?.get(t.id) ? { transform: `translateX(${aside.get(t.id)! * drag!.pitch}px)` } : undefined}
                 onClick={(e) => e.detail === 0 && clickTile(t.id)}>
                 <TileFace letter={t.letter === "?" ? "" : t.letter} blank={t.letter === "?"} />
               </button>
@@ -268,10 +345,12 @@ export function Game({ live, room, game, go }: {
               </button>
               <button onClick={() => setExchange(null)}>Cancel</button>
             </> : <>
-              <button className="primary" disabled={!myTurn || mustDecide || !preview || !!preview.problem} onClick={submit}>Play</button>
+              <button className="primary play" disabled={!myTurn || mustDecide || !preview || !!preview.problem} onClick={submit}>
+                {score === null ? "Play" : <>Play for <b>{score}</b></>}
+              </button>
               {draft.length ? <button onClick={() => setDraft([])}>Recall</button>
                 : <button onClick={() => setTiles((t) => [...t].sort(() => Math.random() - 0.5))}>Shuffle</button>}
-              <button disabled={!myTurn || mustDecide || game.bagCount < RACK_SIZE}
+              <button disabled={!myTurn || mustDecide || !canExchange}
                 onClick={() => { setDraft([]); setSelected(null); setExchange([]); }}>Exchange</button>
               <button disabled={!myTurn || mustDecide} onClick={() => confirm("Pass your turn?") && action({ type: "pass" })}>Pass</button>
               {!myTurn && game.moveDeadline !== null && (
@@ -284,11 +363,22 @@ export function Game({ live, room, game, go }: {
 
       <section className="log">
         <h2>Moves</h2>
-        <ol>{game.log.map((entry, i) => <li key={i}>{describe(entry, name)}</li>).reverse()}</ol>
+        <ol>
+          {game.log.map((entry, i) => (
+            <li key={i}>
+              {describe(entry, name)}
+              {entry.type === "challenge" && entry.definitions && <Definitions words={entry.definitions} wordList={wordList} />}
+            </li>
+          )).reverse()}
+        </ol>
       </section>
 
       {dragged && drag && (
-        <div className="drag" style={{ left: drag.x, top: drag.y }}><TileFace letter={dragged.letter === "?" ? "" : dragged.letter} blank={dragged.letter === "?"} /></div>
+        <div className="drag" ref={float} style={{ width: drag.width, height: TILE_HEIGHT }}>
+          <div style={drag.style}>
+            <TileFace letter={dragged.letter === "?" ? draft.find((d) => d.tile === dragged.id)?.letter ?? "" : dragged.letter} blank={dragged.letter === "?"} />
+          </div>
+        </div>
       )}
       {blankAt && (
         <Dialog title="Choose a letter for the blank" onClose={() => setBlankAt(null)}>
@@ -307,10 +397,16 @@ export function Game({ live, room, game, go }: {
         <Dialog title={`Rules: ${room.rulesetName}`} onClose={() => setPanel(null)}>
           <SettingsList settings={room.settings} />
           <h3>On your turn</h3>
-          <p>Play tiles, exchange tiles, or pass. Tiles go in one row or column and must connect to the board. The first play covers the center square. Every word formed is scored, and using all 7 tiles earns 50 extra points. You can exchange only while the bag has at least 7 tiles.</p>
+          <p>Play tiles, exchange tiles, or pass. Tiles go in one row or column and must connect to the board. The first play covers the center square. Every word formed is scored, and using all 7 tiles earns 50 extra points.</p>
           {room.settings.challenge !== "none" && <>
             <h3>Challenging</h3>
             <p>Invalid words stand unless they're challenged. On your turn, you can challenge the play just before yours until you make your own move. If any word is invalid, the play is undone, the tiles drawn go back in the bag, and that player's turn is over.</p>
+            {room.settings.showDefinitions && (
+              <p className="hint">
+                Definitions come from the word list if it has them, and otherwise from <a href="https://en.wiktionary.org" target="_blank" rel="noreferrer">Wiktionary</a>,
+                shortened, under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a>.
+              </p>
+            )}
           </>}
           <h3>Ending</h3>
           <p>
@@ -321,16 +417,6 @@ export function Game({ live, room, game, go }: {
         </Dialog>
       )}
     </div>
-  );
-}
-
-function TileFace({ letter, blank, className = "", onPointerDown }: {
-  letter: string; blank: boolean; className?: string; onPointerDown?: (e: ReactPointerEvent) => void;
-}) {
-  return (
-    <span className={`tile ${blank ? "blank" : ""} ${className}`} onPointerDown={onPointerDown}>
-      {letter}{!blank && <sub>{LETTER_VALUES[letter]}</sub>}
-    </span>
   );
 }
 
@@ -421,53 +507,4 @@ function Scoreboard({ room, game, clockOffset }: { room: RoomView; game: GameVie
       })}
     </ul>
   );
-}
-
-function formatTime(ms: number): string {
-  // Round so a countdown reads 0:01 until it really ends, and overtime counts up from 0:00.
-  const seconds = ms >= 0 ? Math.ceil(ms / 1000) : Math.floor(-ms / 1000);
-  return `${ms < 0 ? "-" : ""}${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
-function Outcome({ game, name }: { game: GameView; name: (i: number) => string }) {
-  const { winners, ranking, adjustments, reason } = game.result!;
-  const title = winners.length > 1 ? `Tie between ${winners.map(name).join(" and ")}` : winners[0] === game.me ? "You win!" : `${name(winners[0])} wins`;
-  return (
-    <div className="outcome">
-      <h2>{title}</h2>
-      <p>{{ out: "The last tile was played.", scoreless: "Too many scoreless turns in a row.", left: "Everyone else left." }[reason]}</p>
-      <ol>
-        {ranking.map((i) => (
-          <li key={i}>
-            <strong>{name(i)}: {game.players[i].score}</strong>
-            {adjustments[i].rack !== 0 && ` (${signed(adjustments[i].rack)} for tiles)`}
-            {adjustments[i].overtime !== 0 && ` (${signed(adjustments[i].overtime)} for overtime)`}
-            {!!game.players[i].rack?.length && `, left with ${game.players[i].rack!.map((t) => (t === "?" ? "blank" : t)).join(" ")}`}
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-
-const signed = (n: number) => (n > 0 ? `+${n}` : `${n}`);
-
-function describe(e: LogEntry, name: (i: number) => string): string {
-  const who = name(e.player);
-  switch (e.type) {
-    case "play": return `${who} played ${e.words.join(", ")} for ${e.score}`;
-    case "exchange": return `${who} exchanged ${e.count} ${e.count === 1 ? "tile" : "tiles"}`;
-    case "pass": return `${who} passed`;
-    case "timeout": return `${who} ran out of time for the move`;
-    case "resigned": return `${who} resigned`;
-    case "forfeit": return `${who} ran out of time and lost`;
-    case "accept": return `${who} accepted the final play`;
-    case "final-invalid": return `${who} tried to go out with ${e.words.join(", ")}, which was invalid`;
-    case "challenge": {
-      const target = e.target < 0 ? "" : name(e.target);
-      const whose = target === "You" ? "your" : `${target}'s`;
-      if (e.success) return `${who} challenged ${whose} play: invalid, so it was undone`;
-      return `${who} challenged ${whose} play: valid${e.penalty ? `, minus ${e.penalty} points` : ""}`;
-    }
-  }
 }

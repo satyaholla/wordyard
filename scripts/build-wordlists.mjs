@@ -1,6 +1,8 @@
-// Normalizes wordlists/*.txt for the server. Each line's first word is used, so lists with definitions work too.
+// Normalizes wordlists/*.txt for the server. Each line is a word, then optionally its definition.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import { formatDefinitions, listDefinitions } from "./definitions.mjs";
 
 const root = new URL("..", import.meta.url);
 
@@ -21,11 +23,16 @@ const out = new URL("src/worker/generated/", root);
 mkdirSync(out, { recursive: true });
 for (const id of ["nwl", "collins", "enable"]) {
   const source = new URL(`wordlists/${id}.txt`, root);
-  const words = existsSync(source)
-    ? [...new Set(readFileSync(source, "utf8").split(/\r?\n/).map((l) => l.trim().split(/\s+/)[0].toUpperCase()))]
-        .filter((w) => /^[A-Z]{2,15}$/.test(w))
-        .sort()
+  const lines = existsSync(source)
+    ? readFileSync(source, "utf8").split(/\r?\n/)
+        .map((l) => l.trim().match(/^(\S+)\s*(.*)$/)).filter(Boolean)
+        .map(([, word, rest]) => [word.toUpperCase(), rest])
+        .filter(([word]) => /^[A-Z]{2,15}$/.test(word))
     : [];
+  const words = [...new Set(lines.map(([word]) => word))].sort();
   writeFileSync(new URL(`${id}.txt`, out), words.length ? `\n${words.join("\n")}\n` : "");
+  // ENABLE has no definitions of its own, so its come from Wiktionary. See build-definitions.mjs.
+  if (id === "enable") writeFileSync(new URL("enable-definitions.txt", out), gunzipSync(readFileSync(new URL("data/enable-definitions.txt.gz", root))));
+  else writeFileSync(new URL(`${id}-definitions.txt`, out), formatDefinitions(listDefinitions(lines)));
   console.log(`${id}: ${words.length ? `${words.length} words` : "not installed"}`);
 }

@@ -1,10 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
+import { FileError, readGame } from "../shared/gamefile";
 import { act, advanceClock, newGame, nextClockEvent, type Action, type GameState } from "../shared/engine";
 import { RuleError, type Placement } from "../shared/placement";
-import type { Settings } from "../shared/settings";
-import { viewFor, type RoomView, type ServerMessage } from "../shared/view";
+import { readBoard, type BestPlay, type Moment } from "../shared/replay";
+import type { Settings, WordListId } from "../shared/settings";
+import { viewFor, type Review, type RoomView, type ServerMessage } from "../shared/view";
 import type { User } from "./auth";
-import { isWord, twoLetterWords } from "./words";
+import { bestPlay } from "./solver";
+import { define, installedLists, isWord, lexicon, twoLetterWords } from "./words";
 
 /** How long a room is kept with nobody connected. */
 const EMPTY_MS = 30 * 60_000;
@@ -38,6 +41,7 @@ export type JoinResult = { ok: true } | { ok: false; status: number; error: stri
 /** One game: its players, state, clock, and connections. Everything is saved before anyone is told about it. */
 export class GameRoom extends DurableObject<Env> {
   private room: Room | null = null;
+  private best: (BestPlay | null)[] | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -101,6 +105,37 @@ export class GameRoom extends DurableObject<Env> {
     return { ok: true };
   }
 
+  /** For replays: the highest-scoring play at each point of a finished game. Null if this isn't one the user played in. */
+  async bestPlays(userId: string): Promise<(BestPlay | null)[] | null> {
+    const r = this.room;
+    if (!r?.game?.result || !r.game.history || !r.members.some((m) => m.id === userId)) return null;
+    return (this.best ??= bestPlaysIn(r.game.history, r.settings.wordList));
+  }
+
+  /**
+   * Reads an uploaded game, without saving anything. This isn't about a room, but finding the best plays
+   * can take more CPU time than the Worker itself is allowed.
+   */
+  async review(file: string): Promise<{ ok: true; review: Review } | { ok: false; error: string }> {
+    try {
+      const { settings, date, game } = readGame(file);
+      const list = settings.wordList;
+      const installed = installedLists.includes(list);
+      for (const entry of game.log) {
+        if (entry.type !== "challenge" || !entry.definitions) continue;
+        if (!installed) delete entry.definitions;
+        else entry.definitions = entry.definitions.map(({ word }) => {
+          const valid = isWord(list, word);
+          return { word, valid, text: valid ? define(list, word) : null };
+        });
+      }
+      return { ok: true, review: { settings, date, game: viewFor(game, ""), best: installed ? bestPlaysIn(game.history!, list) : null } };
+    } catch (e) {
+      if (e instanceof FileError) return { ok: false, error: e.message };
+      throw e;
+    }
+  }
+
   /** WebSocket upgrade. The Worker has already authenticated the user. */
   async fetch(request: Request): Promise<Response> {
     const userId = request.headers.get("X-User-Id")!;
@@ -137,7 +172,7 @@ export class GameRoom extends DurableObject<Env> {
       const before = r.status;
       try {
         r.game = act(r.game, userId, message.action, {
-          now: Date.now(), isWord: (w) => isWord(r.settings.wordList, w), random,
+          now: Date.now(), isWord: (w) => isWord(r.settings.wordList, w), define: (w) => define(r.settings.wordList, w), random,
         });
         this.tick();
       } finally {
@@ -217,6 +252,7 @@ export class GameRoom extends DurableObject<Env> {
       members: r.members.map((m) => ({ ...m, online: online.has(m.id) })),
       twoLetterWords: r.settings.showTwoLetterWords ? twoLetterWords(r.settings.wordList) : null,
       game: r.game && viewFor(r.game, userId),
+      createdAt: r.createdAt,
       serverNow: Date.now(),
     };
   }
@@ -295,6 +331,9 @@ function parseMessage(raw: string): ClientMessage {
   }
   throw bad;
 }
+
+const bestPlaysIn = (history: Moment[], list: WordListId) =>
+  history.map((m) => (m.turn === null ? null : bestPlay(readBoard(m.board), [...m.racks[m.turn]], lexicon(list))));
 
 const random = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
 

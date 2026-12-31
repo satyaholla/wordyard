@@ -1,3 +1,4 @@
+import { MAX_FILE_LENGTH } from "../shared/gamefile";
 import { parseSettings, upgradeSettings } from "../shared/settings";
 import { currentUser, signIn, signOut, type User } from "./auth";
 import { installedLists } from "./words";
@@ -49,6 +50,11 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
       if (!info) throw new HttpError(404, "This game no longer exists.");
       return Response.json(info);
     }
+    case "GET games :id best": {
+      const best = await room(env, id).bestPlays(user.id);
+      if (!best) throw new HttpError(404, "There's no replay for this game.");
+      return Response.json(best);
+    }
     case "POST games :id join": {
       const { password } = await body(request);
       const result = await room(env, id).join(user, typeof password === "string" ? password.slice(0, 100) : "");
@@ -60,6 +66,13 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
       const headers = new Headers(request.headers);
       headers.set("X-User-Id", user.id);
       return room(env, id).fetch(new Request(request, { headers }));
+    }
+    case "POST review": {
+      const { file } = await body(request);
+      if (typeof file !== "string" || file.length > MAX_FILE_LENGTH) throw new HttpError(400, "This isn't a Wordyard game file.");
+      const result = await room(env, `review-${user.id}`).review(file);
+      if (!result.ok) throw new HttpError(400, result.error);
+      return Response.json(result.review);
     }
     case "GET rulesets": {
       const { results } = await env.DB.prepare("SELECT id, name, settings FROM rulesets WHERE user_id = ? ORDER BY created_at")

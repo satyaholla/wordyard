@@ -20,6 +20,8 @@ For each game, the host picks a **ruleset**, the number of players (2-4), and an
 | Extension length | Seconds added per extension | 60 **(proposed)** |
 | Challenge mode | Double challenge, point penalty, no challenges | Double challenge |
 | Penalty points (N) | Whole number, 0-50; point penalty mode only | 5 |
+| Show definitions after a challenge | On / off; not used with no challenges | Off |
+| Allow exchanges with fewer than 7 tiles in the bag | On / off | Off |
 | Show 2-letter words | On / off | Off **(proposed)** |
 | Show opponent's tiles once the bag is empty (2 players) | On / off | Off **(proposed)** |
 
@@ -48,7 +50,7 @@ For each game, the host picks a **ruleset**, the number of players (2-4), and an
 On their turn, a player does one of the following:
 
 - **Play** tiles on the board, then immediately draw back up to 7, or as many as the bag has left.
-- **Exchange** one or more tiles. This requires at least 7 tiles in the bag, and scores zero. **(proposed)**
+- **Exchange** one or more tiles, scoring zero. This requires at least 7 tiles in the bag. **(proposed)** If the ruleset allows it, a player can also exchange with fewer in the bag, but no more tiles than the bag has left.
 - **Pass**, scoring zero.
 
 A player can also **resign**. See section 9.
@@ -81,8 +83,17 @@ The server always rejects an illegal placement, in every challenge mode, and the
 
 - Only the next player can challenge.
 - They can do so until they make their own move (play, exchange, or pass) or their turn times out. Their clock runs while they decide.
-- A challenge covers the whole play. It succeeds if any word formed is invalid. The result does not say which word was invalid.
+- A challenge covers the whole play. It succeeds if any word formed is invalid. The result does not say which word was invalid, unless the ruleset shows definitions.
 - Each play can be challenged only once.
+
+### Definitions
+
+If the ruleset allows it, every challenge, successful or not, shows all players a brief definition of each word in the play. Invalid words are marked as not in the word list instead, so this also reveals which words were invalid.
+
+- Definitions come from the word list's own file if it has them. ENABLE has none, so its definitions come from Wiktionary.
+- A few valid words have no definition available, and the game says so.
+- They stay in the list of moves for the rest of the game.
+- A final play that is checked automatically is not a challenge, so it shows no definitions.
 
 ### Successful challenge
 
@@ -167,6 +178,18 @@ A scoreless turn is a pass, an exchange, an undone play, or a turn lost to a fai
 - With 2 players, the other player wins regardless of score.
 - With 3-4 players, the rest play on. The player who left ranks last, and their tiles are set aside, not returned to the bag.
 - If the player who left could have challenged the previous play, that play is accepted.
+
+## 10. Replays
+
+Once a game is over, its players can replay it from the results. There is no setting for this.
+
+- They can step through every move. Each position shows the board, scores, clocks, and every player's tiles.
+- **Show best play** is off at first, so there's time to think. While it's on, each position also shows the highest-scoring valid play for the player whose turn it is, in its own color on the board, with its words and points. Their tiles stay in the rack below. It also shows what they really did next.
+- That play is only the one worth the most points, not necessarily the wisest. If several are worth the same, one of them is shown.
+- Nothing is suggested when a player can only accept or challenge a final play.
+- Tiles and suggested plays are never sent to anyone until the game is over.
+- A replay lasts as long as its game does. See section 7. To keep a game, a player can download it as a small text file.
+- Anyone signed in can upload one of these files from the lobby to replay it. Uploaded games aren't saved. [NOTATION.md](NOTATION.md) describes the format.
 
 ## To confirm
 

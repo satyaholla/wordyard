@@ -18,6 +18,12 @@ export function RulesetFields({ value: s, onChange, wordLists }: Props) {
       </select>
     </label>
   );
+  const check = (key: "showDefinitions" | "lowBagExchange" | "showTwoLetterWords" | "showOpponentTiles", label: string) => (
+    <label className="check">
+      <input type="checkbox" checked={s[key]} onChange={(e) => set(key, e.target.checked)} />
+      {label}
+    </label>
+  );
   return (
     <div className="fields">
       <label>Word list
@@ -42,14 +48,10 @@ export function RulesetFields({ value: s, onChange, wordLists }: Props) {
       </>}
       {select("challenge", "Challenges", { double: "Double challenge", points: "Point penalty", none: "None: reject invalid words" })}
       {s.challenge === "points" && number("penaltyPoints", "Points lost for a failed challenge")}
-      <label className="check">
-        <input type="checkbox" checked={s.showTwoLetterWords} onChange={(e) => set("showTwoLetterWords", e.target.checked)} />
-        Show players the 2-letter words
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={s.showOpponentTiles} onChange={(e) => set("showOpponentTiles", e.target.checked)} />
-        Show opponent's tiles once the bag is empty (2 players)
-      </label>
+      {s.challenge !== "none" && check("showDefinitions", "Show definitions after a challenge")}
+      {check("lowBagExchange", "Allow exchanges with fewer than 7 tiles in the bag")}
+      {check("showTwoLetterWords", "Show players the 2-letter words")}
+      {check("showOpponentTiles", "Show opponent's tiles once the bag is empty (2 players)")}
     </div>
   );
 }

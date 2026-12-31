@@ -8,7 +8,7 @@ import { viewFor } from "../src/shared/view";
 const MIN = 60_000;
 const WORDS = new Set(["CAT", "CATS", "SO", "AT", "TA", "DOG", "QUARTZY", "HORN", "FARM", "PASTE", "BIT", "PI", "AS", "IT"]);
 const at = (r: number, c: number) => r * SIZE + c;
-const ctx = (now = 0) => ({ now, isWord: (w: string) => WORDS.has(w), random: () => 0 });
+const ctx = (now = 0) => ({ now, isWord: (w: string) => WORDS.has(w), define: (w: string) => (w === "CAT" ? "A small pet." : null), random: () => 0 });
 /** Lowercase means a blank. */
 const word = (text: string, r: number, c: number, down = false): Placement[] =>
   [...text].map((ch, i) => ({ cell: down ? at(r + i, c) : at(r, c + i), letter: ch.toUpperCase(), blank: ch !== ch.toUpperCase() }));
@@ -109,6 +109,19 @@ describe("turns", () => {
   });
   it("needs 7 tiles in the bag to exchange", () =>
     expect(() => run(game(["CAT", "DOG"], {}, { bag: [..."ABCDEF"] }), 0, { type: "exchange", tiles: ["C"] })).toThrow(/at least 7/));
+  it("can allow exchanging up to as many tiles as a low bag has", () => {
+    const start = game(["CATXXXX", "DOG"], { lowBagExchange: true }, { bag: [..."EFG"] });
+    const exchange = (g: GameState, tiles: string) => run(g, 0, { type: "exchange", tiles: [...tiles] });
+    const g = exchange(start, "CAT");
+    expect(g.players[0].rack.sort().join("")).toBe("EFGXXXX");
+    expect(g.bag.sort().join("")).toBe("ACT");
+    expect([g.turn, g.scoreless]).toEqual([1, 1]);
+    expect(() => exchange(start, "CATX")).toThrow(/up to 3 tiles/);
+    expect(() => exchange(start, "")).toThrow(/at least one/);
+    expect(() => exchange({ ...start, bag: ["E"] }, "CA")).toThrow(/up to 1 tile /);
+    expect(() => exchange({ ...start, bag: [] }, "C")).toThrow(/bag is empty/);
+    expect(exchange({ ...start, bag: [..."ABCDEFG"] }, "CATXXXX").bag).toHaveLength(7);
+  });
 });
 
 describe("challenges", () => {
@@ -145,6 +158,20 @@ describe("challenges", () => {
   it("none: rejects invalid words and lets the player retry", () => {
     expect(() => phony({ challenge: "none" })).toThrow(/CTA/);
     expect(valid({ challenge: "none" }).pending).toBeNull();
+  });
+  it("shows definitions only if the ruleset allows it", () => {
+    const definitions = (g: GameState) => run(g, 1, { type: "challenge" }).log.at(-1);
+    expect(definitions(valid())).not.toHaveProperty("definitions");
+    expect(definitions(valid({ showDefinitions: true }))).toMatchObject({ success: false, definitions: [{ word: "CAT", valid: true, text: "A small pet." }] });
+    expect(definitions(phony({ showDefinitions: true }))).toMatchObject({ success: true, definitions: [{ word: "CTA", valid: false, text: null }] });
+  });
+  it("defines each word once, and says which were invalid", () => {
+    // Adding S to CAT makes CATS (valid, no known definition), with SX down (invalid).
+    const start = game(["SXXXXXX", "DOGXXXX"], { showDefinitions: true }, { board: boardWith(word("CAT", 7, 7)) });
+    const g = run(play(start, 0, word("SX", 7, 10, true)), 1, { type: "challenge" });
+    expect(g.log.at(-1)).toMatchObject({ definitions: [{ word: "SX", valid: false, text: null }, { word: "CATS", valid: true, text: null }] });
+    const twice = game(["AXXXXXX", "DOGXXXX"], { showDefinitions: true }, { board: boardWith(word("AT", 7, 7), word("T", 8, 7)) });
+    expect(run(play(twice, 0, word("A", 8, 8)), 1, { type: "challenge" }).log.at(-1)).toMatchObject({ definitions: [{ word: "TA", valid: true }] });
   });
   it("closes the window once the next player moves", () => {
     const g = run(phony(), 1, { type: "pass" });
@@ -282,13 +309,15 @@ describe("views and settings", () => {
     expect(unseenTiles(end.board, end.rack).sort()).toEqual([...them.rack].sort());
   });
   it("fills in settings missing from older saved rulesets", () => {
-    const { showOpponentTiles: _, ...old } = DEFAULT_SETTINGS;
+    const { showOpponentTiles: _, showDefinitions: _d, lowBagExchange: _e, ...old } = DEFAULT_SETTINGS;
     expect(parseSettings(upgradeSettings(old))).toEqual(DEFAULT_SETTINGS);
   });
   it("accepts the built-ins and rejects bad input", () => {
     for (const r of BUILT_IN_RULESETS) expect(parseSettings(r.settings)).toEqual(r.settings);
     expect(parseSettings({ ...DEFAULT_SETTINGS, penaltyPoints: 51 })).toMatch(/penaltyPoints/);
     expect(parseSettings({ ...DEFAULT_SETTINGS, clock: "none" })).toMatch(/clock/);
+    expect(parseSettings({ ...DEFAULT_SETTINGS, lowBagExchange: "yes" })).toMatch(/exchange/);
+    expect(parseSettings({ ...DEFAULT_SETTINGS, showDefinitions: 1 })).toMatch(/definitions/);
     expect(parseSettings(null)).toMatch(/missing/);
   });
 });

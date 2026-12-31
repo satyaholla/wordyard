@@ -1,6 +1,7 @@
 // What each player is allowed to see. Racks and the bag never leave the server except through here.
 import type { GameState, LogEntry, Result } from "./engine";
 import type { Board } from "./placement";
+import type { BestPlay, Moment } from "./replay";
 import type { Settings } from "./settings";
 
 export interface GameView {
@@ -16,6 +17,8 @@ export interface GameView {
   lastPlay: number[];
   log: LogEntry[];
   result: Result | null;
+  /** Everyone's tiles throughout the game, so it's only sent once the game is over. */
+  history: Moment[] | null;
 }
 
 export interface RoomView {
@@ -29,7 +32,18 @@ export interface RoomView {
   members: { id: string; name: string; online: boolean }[];
   twoLetterWords: string[] | null;
   game: GameView | null;
+  createdAt: number;
   serverNow: number;
+}
+
+/** A game that was uploaded to look back on. */
+export interface Review {
+  settings: Settings;
+  /** When it was played, as YYYY-MM-DD. */
+  date: string;
+  game: GameView;
+  /** Null if the game's word list isn't installed. */
+  best: (BestPlay | null)[] | null;
 }
 
 export type ServerMessage = { type: "room"; room: RoomView } | { type: "error"; message: string } | { type: "closed" };
@@ -52,5 +66,6 @@ export function viewFor(g: GameState, userId: string): GameView {
     lastPlay: g.lastPlay,
     log: g.log,
     result: g.result,
+    history: (g.result && g.history) ?? null,
   };
 }

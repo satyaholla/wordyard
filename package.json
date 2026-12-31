@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "wordlists": "node scripts/build-wordlists.mjs",
+    "definitions": "node scripts/build-definitions.mjs",
     "build:client": "vite build",
     "dev": "npm run wordlists && npm run db:local && wrangler dev --var DEV_LOGIN:1",
     "db:local": "wrangler d1 migrations apply DB --local",
