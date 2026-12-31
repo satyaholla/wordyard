@@ -69,12 +69,13 @@ export function writeDefinition(word, /** @type {Senses} */ senses) {
 
 /**
  * Reads the definitions some NWL and Collins files have after each word, such as
- * "AAHED <aah=v> [v]" or "AA rough, cindery {lava=n} [n AAS]".
+ * "AAHED <aah=v> [v]", "AAHED < AAH, to exclaim [v]", or "AA rough, cindery {lava=n} [n AAS]".
  * @param {[word: string, rest: string][]} lines
  * @returns {Map<string, string>}
  */
 export function listDefinitions(lines) {
-  const raw = new Map(lines.map(([word, rest]) => [word, rest.split(" / ")[0].replace(/\[[^\]]*\]/g, "").trim()]));
+  // The part of speech is in square brackets. Other meanings and related words come after it.
+  const raw = new Map(lines.map(([word, rest]) => [word, rest.split(/ \/ |\[/)[0].replace(/(^|, |\()< /g, "$1").replace("{mdash}", "\u2014").trim()]));
   const out = new Map();
   for (const [word, text] of raw) {
     const base = text.match(/^<(\w+)=\w+>$/)?.[1];

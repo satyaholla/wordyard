@@ -60,8 +60,12 @@ describe("definitions in a word list file", () => {
       ["AA", "rough, cindery {lava=n} [n AAS]"],
       ["AAH", "to exclaim in amazement [v AAHED, AAHING, AAHS] / an exclamation [n]"],
       ["AAHED", "<aah=v> [v]"],
+      ["AAHS", "< AAH, to exclaim in amazement [v]"],
+      ["ABDOMINALS", "< ABDOMINAL, < ABDOMEN, part of the body [n]"],
+      ["EYER", "one that eyes (< EYE, to watch closely) [n EYERS]"],
+      ["QUIZ", "to test by asking questions [v QUIZZED] : QUIZZER [n]"],
     ]);
-    expect(Object.fromEntries(found)).toEqual({ AA: "Rough, cindery lava", AAH: "To exclaim in amazement", AAHED: "Aah: to exclaim in amazement" });
+    expect(Object.fromEntries(found)).toEqual({ AA: "Rough, cindery lava", AAH: "To exclaim in amazement", AAHED: "Aah: to exclaim in amazement", AAHS: "AAH, to exclaim in amazement", ABDOMINALS: "ABDOMINAL, ABDOMEN, part of the body", EYER: "One that eyes (EYE, to watch closely)", QUIZ: "To test by asking questions" });
   });
   it("ignores words without one", () => expect(listDefinitions([["AA", ""], ["AB", "123"], ["AD", "[n ADS]"]]).size).toBe(0));
 });

@@ -50,4 +50,4 @@ You can also connect the GitHub repo in the Cloudflare dashboard to deploy on ev
 ## Watch out for
 
 - **Never set `DEV_LOGIN` on the live site.** It lets anyone sign in as any player by typing their name.
-- **Word lists:** only ENABLE (public domain) is installed. NWL and Collins are proprietary, so check their licensing before using them on a public site.
+- **Word lists:** deploying from your computer uploads every list in `wordlists/`. NWL and Collins are proprietary, so check their licensing before using them on a public site. To leave one out, move its file out of `wordlists/` and run `npm run wordlists` before you deploy. A build from GitHub only has ENABLE (public domain), because git ignores that folder.
