@@ -174,7 +174,7 @@ details[open] summary { margin-bottom: 14px; }
 .replay-controls button { flex: none; min-width: 44px; padding: 0 10px; font-size: 1.1rem; }
 .shared { width: var(--board); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .game.replay .topbar { gap: 12px; }
-.replay .status { min-height: 5.8em; align-content: start; align-items: start; }
+.replay .status { min-height: 7.5em; align-content: start; align-items: start; }
 .whose-turn { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 16px; }
 .best-text { color: var(--best); font-weight: 600; overflow-wrap: anywhere; }
 .badge.best { background: var(--best); }
@@ -194,6 +194,7 @@ details[open] summary { margin-bottom: 14px; }
 .drag .tile.blank { box-shadow: inset 0 0 0 2px var(--tile), 0 8px 16px rgb(20 28 40 / .35); }
 @keyframes pick-up { from { transform: scale(var(--from)); } }
 .log { padding: 16px; }
+.log > .hint { margin-top: 12px; }
 .log ol { list-style: none; margin-top: 8px; font-size: .95rem; }
 .log li { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 
@@ -206,8 +207,9 @@ details[open] summary { margin-bottom: 14px; }
 }
 @media (min-width: 960px) {
   .game { --board: min(100vw - 380px, 100dvh - 296px, 760px); display: grid; grid-template-columns: 1fr 320px; grid-template-rows: auto auto 1fr; column-gap: 16px; }
-  /* Leaves room for the shared view checkbox, so the rack still fits. */
-  .replay:has(.shared) { --board: min(100vw - 380px, 100dvh - 340px, 760px); }
+  /* Leaves room for the best play's definition and the shared view checkbox, so the rack still fits. */
+  .game.replay { --board: min(100vw - 380px, 100dvh - 324px, 760px); }
+  .game.replay:has(.shared) { --board: min(100vw - 380px, 100dvh - 368px, 760px); }
   .game .topbar { grid-column: 1 / -1; }
   .game .table { grid-column: 1; grid-row: 2 / 4; padding: 12px 8px; }
   .players { grid-column: 2; grid-row: 2; flex-direction: column; padding: 12px 16px 0 0; }

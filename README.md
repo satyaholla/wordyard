@@ -22,6 +22,7 @@ Git ignores that folder because those lists are proprietary. The public-domain E
 
 Games can show definitions after a challenge. They come from the NWL or Collins file if it has them, and otherwise from `data/enable-definitions.txt.gz`, which covers 98.6% of ENABLE.
 That file is shortened from [Wiktionary](https://en.wiktionary.org), using the [kaikki.org](https://kaikki.org) export of October 30, 2026. It's available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+If neither has a word, its definition comes from the Collins file, if that's installed.
 You don't normally need to rebuild it. `npm run definitions` does that, and downloads about 3.4 GB.
 
 ## Layout

@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { FileError, readGame } from "../shared/gamefile";
 import { act, advanceClock, newGame, nextClockEvent, type Action, type GameState } from "../shared/engine";
 import { RuleError, type Placement } from "../shared/placement";
-import { readBoard, type BestPlay, type Moment } from "../shared/replay";
+import { mainWord, readBoard, type BestPlay, type Moment } from "../shared/replay";
 import type { Settings, WordListId } from "../shared/settings";
 import { viewFor, type Review, type RoomView, type ServerMessage, type SharedReplay } from "../shared/view";
 import type { User } from "./auth";
@@ -370,7 +370,12 @@ function parseMessage(raw: string): ClientMessage {
 }
 
 const bestPlaysIn = (history: Moment[], list: WordListId) =>
-  history.map((m) => (m.turn === null ? null : bestPlay(readBoard(m.board), [...m.racks[m.turn]], lexicon(list))));
+  history.map((m): BestPlay | null => {
+    const play = m.turn === null ? null : bestPlay(readBoard(m.board), [...m.racks[m.turn]], lexicon(list));
+    if (!play) return null;
+    const word = mainWord(play);
+    return { ...play, definition: { word, text: define(list, word) } };
+  });
 
 const random = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
 

@@ -16,7 +16,17 @@ export interface Moment {
 }
 
 /** The highest-scoring valid play from a position. */
-export interface BestPlay { placements: Placement[]; words: string[]; score: number }
+export interface BestPlay {
+  placements: Placement[];
+  words: string[];
+  score: number;
+  /** What its main word means, or null if that isn't known. */
+  definition: { word: string; text: string | null };
+}
+
+/** The word a play was made for, rather than the ones it also formed. A single tile can make two, so then it's the longer. */
+export const mainWord = ({ placements, words }: Pick<BestPlay, "placements" | "words">) =>
+  placements.length > 1 ? words[0] : words.reduce((a, b) => (b.length > a.length ? b : a));
 
 export const snapshot = (g: GameState): Moment => ({
   turn: g.result || g.pending?.final ? null : g.turn,

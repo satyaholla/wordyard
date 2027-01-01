@@ -4,7 +4,7 @@ import { readBoard, type BestPlay, type Moment } from "../shared/replay";
 import { WORD_LISTS, type Settings } from "../shared/settings";
 import type { GameView } from "../shared/view";
 import { placeBadge } from "./badge";
-import { BONUS_LABEL, Definitions, describe, formatTime, listNames, Outcome, TileFace } from "./parts";
+import { BONUS_LABEL, DefinitionCredit, Definitions, describe, formatTime, listNames, Outcome, TileFace } from "./parts";
 
 export interface ReplayProps {
   settings: Settings; game: GameView; history: Moment[]; loadBest: () => Promise<(BestPlay | null)[]>; onClose: () => void;
@@ -135,7 +135,10 @@ export function Replay({ settings: s, game, history, loadBest, onClose, shared }
             {!showBest ? null
               : error ? <p className="error">{error}</p>
               : !best ? <p>Finding the best play…</p>
-              : top ? <p className="best-text">Highest-scoring play: {top.words.join(", ")} for {top.score}</p>
+              : top ? <>
+                <p className="best-text">Highest-scoring play: {top.words.join(", ")} for {top.score}</p>
+                <Definitions words={[{ ...top.definition, valid: true }]} wordList={WORD_LISTS[s.wordList]} />
+              </>
               : <p>No valid play was possible.</p>}
           </>}
           {/* What they really played can give the best play away. */}
@@ -156,6 +159,7 @@ export function Replay({ settings: s, game, history, loadBest, onClose, shared }
             </li>
           ))}
         </ol>
+        <DefinitionCredit />
       </section>
     </div>
   );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { act, advanceClock, newGame, type Action, type GameState } from "../src/shared/engine";
-import { readBoard } from "../src/shared/replay";
+import { mainWord, readBoard } from "../src/shared/replay";
 import { DEFAULT_SETTINGS, type Settings } from "../src/shared/settings";
 import { viewFor } from "../src/shared/view";
 
@@ -62,5 +62,14 @@ describe("replay history", () => {
     delete g.history;
     const over = run(g, { type: "resign" });
     expect(viewFor(over, "p0").history).toBeNull();
+  });
+});
+
+describe("a play's main word", () => {
+  const tiles = (...cells: number[]) => cells.map((cell) => ({ cell, letter: "A", blank: false }));
+  it("is the one its tiles are laid along", () => expect(mainWord({ placements: tiles(112, 113), words: ["AS", "QUARTZ"] })).toBe("AS"));
+  it("is the longer one for a single tile", () => {
+    expect(mainWord({ placements: tiles(112), words: ["AS", "CATS"] })).toBe("CATS");
+    expect(mainWord({ placements: tiles(112), words: ["CATS", "AS"] })).toBe("CATS");
   });
 });

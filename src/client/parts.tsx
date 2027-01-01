@@ -29,6 +29,16 @@ export function Definitions({ words, wordList }: { words: Definition[]; wordList
   );
 }
 
+/** Wiktionary's license requires this wherever its definitions can appear. */
+export function DefinitionCredit() {
+  return (
+    <p className="hint">
+      Definitions come from the word list if it has them. Otherwise they come from <a href="https://en.wiktionary.org" target="_blank" rel="noreferrer">Wiktionary</a>,
+      shortened, under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a>, or from Collins.
+    </p>
+  );
+}
+
 export function formatTime(ms: number): string {
   // Round so a countdown reads 0:01 until it really ends, and overtime counts up from 0:00.
   const seconds = ms >= 0 ? Math.ceil(ms / 1000) : Math.floor(-ms / 1000);

@@ -3,6 +3,8 @@ import { CENTER, SIZE } from "../shared/board";
 import { evaluate, neighbors, type Board, type Placement } from "../shared/placement";
 import type { BestPlay } from "../shared/replay";
 
+type Play = Omit<BestPlay, "definition">;
+
 /**
  * A word list as a tree of letters. The branches from each point are stored side by side, and each one holds
  * its letter (bits 0-4), whether a word ends there, whether it's the last branch, and where its own branches start.
@@ -65,12 +67,12 @@ function lettersBetween(lexicon: Lexicon, before: number[], after: number[]): nu
   return allowed;
 }
 
-export function bestPlay(board: Board, rack: string[], lexicon: Lexicon): BestPlay | null {
+export function bestPlay(board: Board, rack: string[], lexicon: Lexicon): Play | null {
   const held = Array<number>(27).fill(0);
   for (const t of rack) held[t === "?" ? BLANK : code(t)]++;
   const opening = board.every((c) => !c);
   const isAnchor = (cell: number) => (opening ? cell === CENTER : !board[cell] && neighbors(cell).some((n) => board[n]));
-  let best: (BestPlay & { blanks: number }) | null = null;
+  let best: (Play & { blanks: number }) | null = null;
 
   const searchLine = (cellAt: (along: number, line: number) => number, line: number) => {
     const cells = Array.from({ length: SIZE }, (_, i) => cellAt(i, line));
@@ -127,6 +129,6 @@ export function bestPlay(board: Board, rack: string[], lexicon: Lexicon): BestPl
     searchLine((along, l) => along * SIZE + l, line);
   }
   if (!best) return null;
-  const { placements, words, score } = best as BestPlay;
+  const { placements, words, score } = best as Play;
   return { placements, words, score };
 }

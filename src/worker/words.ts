@@ -17,8 +17,9 @@ export const isWord = (list: WordListId, word: string) => LISTS[list].includes(`
 
 const DEFINITIONS: Record<WordListId, string> = { nwl: nwlDefinitions, collins: collinsDefinitions, enable: enableDefinitions };
 
-/** From the list's own dictionary if its file has definitions, and otherwise from ENABLE's. */
-export const define = (list: WordListId, word: string) => findDefinition(DEFINITIONS[list], word) ?? findDefinition(enableDefinitions, word);
+/** From the list's own file if it defines the word, then Wiktionary (ENABLE's definitions), then Collins if it's installed. */
+export const define = (list: WordListId, word: string) =>
+  findDefinition(DEFINITIONS[list], word) ?? findDefinition(enableDefinitions, word) ?? findDefinition(collinsDefinitions, word);
 
 const lexicons = new Map<WordListId, Lexicon>();
 /** The list in the form the solver needs. Built the first time it's used. */

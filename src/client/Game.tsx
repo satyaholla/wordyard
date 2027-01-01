@@ -6,7 +6,7 @@ import { exchangeLimit, WORD_LISTS } from "../shared/settings";
 import type { GameView, RoomView } from "../shared/view";
 import { placeBadge } from "./badge";
 import { downloadGame } from "./download";
-import { BONUS_LABEL, Definitions, describe, formatTime, listNames, Outcome, TileFace } from "./parts";
+import { BONUS_LABEL, DefinitionCredit, Definitions, describe, formatTime, listNames, Outcome, TileFace } from "./parts";
 import { moveToSlot, shifts, slotAt, slotPitch, TILE_HEIGHT, tileWidth } from "./rack";
 import { Dialog, SettingsList } from "./ui";
 import type { useRoom } from "./useRoom";
@@ -403,12 +403,7 @@ export function Game({ live, room, game, go, onReplay }: {
           {room.settings.challenge !== "none" && <>
             <h3>Challenging</h3>
             <p>Invalid words stand unless they're challenged. On your turn, you can challenge the play just before yours until you make your own move. If any word is invalid, the play is undone, the tiles drawn go back in the bag, and that player's turn is over.</p>
-            {room.settings.showDefinitions && (
-              <p className="hint">
-                Definitions come from the word list if it has them, and otherwise from <a href="https://en.wiktionary.org" target="_blank" rel="noreferrer">Wiktionary</a>,
-                shortened, under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a>.
-              </p>
-            )}
+            {room.settings.showDefinitions && <DefinitionCredit />}
           </>}
           <h3>Ending</h3>
           <p>
