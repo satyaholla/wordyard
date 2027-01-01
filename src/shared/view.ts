@@ -21,6 +21,13 @@ export interface GameView {
   history: Moment[] | null;
 }
 
+/** A replay that players step through together. */
+export interface SharedReplay {
+  step: number;
+  /** User ids of the players in it. */
+  viewers: string[];
+}
+
 export interface RoomView {
   id: string;
   status: "waiting" | "playing" | "over";
@@ -32,6 +39,8 @@ export interface RoomView {
   members: { id: string; name: string; online: boolean }[];
   twoLetterWords: string[] | null;
   game: GameView | null;
+  /** Null if nobody is in it. */
+  replay: SharedReplay | null;
   createdAt: number;
   serverNow: number;
 }
@@ -46,7 +55,12 @@ export interface Review {
   best: (BestPlay | null)[] | null;
 }
 
-export type ServerMessage = { type: "room"; room: RoomView } | { type: "error"; message: string } | { type: "closed" };
+export type ServerMessage =
+  | { type: "room"; room: RoomView }
+  /** `ack` is the number of the message this answers, and only goes to whoever sent it. */
+  | { type: "replay"; replay: SharedReplay | null; ack?: number }
+  | { type: "error"; message: string }
+  | { type: "closed" };
 
 export function viewFor(g: GameState, userId: string): GameView {
   const me = g.players.findIndex((p) => p.id === userId);

@@ -183,10 +183,11 @@ A scoreless turn is a pass, an exchange, an undone play, or a turn lost to a fai
 
 Once a game is over, its players can replay it from the results. There is no setting for this.
 
-- They can step through every move. Each position shows the board, scores, clocks, and every player's tiles.
+- It opens at the final position. They can step through every move from there. Each position shows the board, scores, clocks, and every player's tiles.
 - **Show best play** is off at first, so there's time to think. While it's on, each position also shows the highest-scoring valid play for the player whose turn it is, in its own color on the board, with its words and points. Their tiles stay in the rack below. It also shows what they really did next.
 - That play is only the one worth the most points, not necessarily the wisest. If several are worth the same, one of them is shown.
 - Nothing is suggested when a player can only accept or challenge a final play.
+- **Shared view** is off at first, so each player moves through the replay by themselves. While it's on, everyone who has it on sees the same position, and any of them can move it. Turning it on goes to where the others are, or shares the player's own position if nobody else is there. Turning it off stays at the current position. **Show best play** is always each player's own choice.
 - Tiles and suggested plays are never sent to anyone until the game is over.
 - A replay lasts as long as its game does. See section 7. To keep a game, a player can download it as a small text file.
 - Anyone signed in can upload one of these files from the lobby to replay it. Uploaded games aren't saved. [NOTATION.md](NOTATION.md) describes the format.

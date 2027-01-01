@@ -4,18 +4,31 @@ import { readBoard, type BestPlay, type Moment } from "../shared/replay";
 import { WORD_LISTS, type Settings } from "../shared/settings";
 import type { GameView } from "../shared/view";
 import { placeBadge } from "./badge";
-import { BONUS_LABEL, Definitions, describe, formatTime, Outcome, TileFace } from "./parts";
+import { BONUS_LABEL, Definitions, describe, formatTime, listNames, Outcome, TileFace } from "./parts";
+
+export interface ReplayProps {
+  settings: Settings; game: GameView; history: Moment[]; loadBest: () => Promise<(BestPlay | null)[]>; onClose: () => void;
+  /** For a game whose players can look at the same position together. `on` is whether this player is. */
+  shared?: {
+    on: boolean; onToggle: (on: boolean) => void; step: number; onStep: (to: number) => void;
+    others: string[]; connected: boolean; error: string | null;
+  };
+}
 
 /** Steps through a finished game. Step n is the position after n moves, with the next player about to move. */
-export function Replay({ settings: s, game, history, loadBest, onClose }: {
-  settings: Settings; game: GameView; history: Moment[]; loadBest: () => Promise<(BestPlay | null)[]>; onClose: () => void;
-}) {
-  const [step, setStep] = useState(0);
+export function Replay({ settings: s, game, history, loadBest, onClose, shared }: ReplayProps) {
+  const [ownStep, setOwnStep] = useState(history.length - 1);
   const [showBest, setShowBest] = useState(false);
   const [best, setBest] = useState<(BestPlay | null)[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const last = history.length - 1;
-  const go = (to: number) => setStep(Math.max(0, Math.min(last, to)));
+  const step = shared?.step ?? ownStep;
+  const stuck = !!shared?.on && !shared.connected;
+  const problem = stuck ? "Reconnecting…" : shared?.on ? shared.error : null;
+  const go = (to: number) => {
+    const target = Math.max(0, Math.min(last, to));
+    if (target !== step && !stuck) (shared?.onStep ?? setOwnStep)(target);
+  };
 
   useEffect(() => {
     loadBest().then(setBest, (e) => setError(e.message));
@@ -32,7 +45,7 @@ export function Replay({ settings: s, game, history, loadBest, onClose }: {
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [step, last]);
+  }, [step, last, stuck]);
 
   // Keep the current move in view, by scrolling only the list and never the page.
   const log = useRef<HTMLElement>(null);
@@ -95,12 +108,23 @@ export function Replay({ settings: s, game, history, loadBest, onClose }: {
         </div>
 
         <div className="replay-controls">
-          <button aria-label="First position" disabled={step === 0} onClick={() => go(0)}>⏮︎</button>
-          <button aria-label="Previous move" disabled={step === 0} onClick={() => go(step - 1)}>◀︎</button>
-          <input type="range" aria-label="Move" min={0} max={last} value={step} onChange={(e) => go(e.target.valueAsNumber)} />
-          <button aria-label="Next move" disabled={step === last} onClick={() => go(step + 1)}>▶︎</button>
-          <button aria-label="Last position" disabled={step === last} onClick={() => go(last)}>⏭︎</button>
+          <button aria-label="First position" disabled={stuck || step === 0} onClick={() => go(0)}>⏮︎</button>
+          <button aria-label="Previous move" disabled={stuck || step === 0} onClick={() => go(step - 1)}>◀︎</button>
+          <input type="range" aria-label="Move" disabled={stuck} min={0} max={last} value={step} onChange={(e) => go(e.target.valueAsNumber)} />
+          <button aria-label="Next move" disabled={stuck || step === last} onClick={() => go(step + 1)}>▶︎</button>
+          <button aria-label="Last position" disabled={stuck || step === last} onClick={() => go(last)}>⏭︎</button>
         </div>
+        {shared && (
+          <div className="shared">
+            <label className="check"><input type="checkbox" checked={shared.on} onChange={(e) => shared.onToggle(e.target.checked)} />Shared view</label>
+            <span className={problem ? "error" : "hint"} role="status">
+              {problem
+                ?? (!shared.others.length ? shared.on && "Nobody else is here yet."
+                  : shared.on ? `With ${listNames(shared.others)}. Anyone here can move it.`
+                  : `${listNames(shared.others)} ${shared.others.length > 1 ? "are" : "is"} here.`)}
+            </span>
+          </div>
+        )}
 
         <div className="status" aria-live="polite">
           {now.turn !== null && <>

@@ -56,6 +56,9 @@ export function Outcome({ game, name }: { game: GameView; name: (i: number) => s
   );
 }
 
+/** "Ann", "Ann and Bob", or "Ann, Bob, and Cy". */
+export const listNames = (names: string[]) => new Intl.ListFormat("en").format(names);
+
 const signed = (n: number) => (n > 0 ? `+${n}` : `${n}`);
 
 export function describe(e: LogEntry, name: (i: number) => string): string {

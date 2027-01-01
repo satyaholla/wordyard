@@ -6,7 +6,7 @@ import { exchangeLimit, WORD_LISTS } from "../shared/settings";
 import type { GameView, RoomView } from "../shared/view";
 import { placeBadge } from "./badge";
 import { downloadGame } from "./download";
-import { BONUS_LABEL, Definitions, describe, formatTime, Outcome, TileFace } from "./parts";
+import { BONUS_LABEL, Definitions, describe, formatTime, listNames, Outcome, TileFace } from "./parts";
 import { moveToSlot, shifts, slotAt, slotPitch, TILE_HEIGHT, tileWidth } from "./rack";
 import { Dialog, SettingsList } from "./ui";
 import type { useRoom } from "./useRoom";
@@ -260,6 +260,7 @@ export function Game({ live, room, game, go, onReplay }: {
   const pending = game.pending;
   const wordList = WORD_LISTS[room.settings.wordList];
   const latestMove = game.log.at(-1);
+  const sharing = game.players.flatMap((p, i) => (room.replay?.viewers.includes(p.id) ? [name(i)] : []));
 
   return (
     <div className="game">
@@ -303,6 +304,7 @@ export function Game({ live, room, game, go, onReplay }: {
               <button onClick={() => downloadGame(room, game, game.history!)}>Download game</button>
             </div>
           )}
+          {sharing.length > 0 && <p className="hint">{listNames(sharing)} {sharing.length > 1 || sharing[0] === "You" ? "are" : "is"} in the replay's shared view.</p>}
           {latestMove?.type === "challenge" && latestMove.definitions && (
             <div className="ruling">
               <p>{describe(latestMove, name)}.</p>

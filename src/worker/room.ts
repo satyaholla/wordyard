@@ -4,7 +4,7 @@ import { act, advanceClock, newGame, nextClockEvent, type Action, type GameState
 import { RuleError, type Placement } from "../shared/placement";
 import { readBoard, type BestPlay, type Moment } from "../shared/replay";
 import type { Settings, WordListId } from "../shared/settings";
-import { viewFor, type Review, type RoomView, type ServerMessage } from "../shared/view";
+import { viewFor, type Review, type RoomView, type ServerMessage, type SharedReplay } from "../shared/view";
 import type { User } from "./auth";
 import { bestPlay } from "./solver";
 import { define, installedLists, isWord, lexicon, twoLetterWords } from "./words";
@@ -167,6 +167,7 @@ export class GameRoom extends DurableObject<Env> {
         await this.commit();
         return await this.updateLobby();
       }
+      if (message.type !== "action") return this.updateReplay(ws, message);
       if (!r.game) throw new RuleError("The game hasn't started yet.");
       this.tick();
       const before = r.status;
@@ -228,6 +229,35 @@ export class GameRoom extends DurableObject<Env> {
     await this.updateLobby();
   }
 
+  /**
+   * The shared replay's position is kept on the connections of everyone in it. That survives the room being
+   * unloaded while it's idle, and it ends by itself when the last of them leaves.
+   */
+  private replay(closing?: WebSocket): SharedReplay | null {
+    const viewers = this.viewers(closing);
+    if (!viewers.length) return null;
+    return { step: viewers[0].deserializeAttachment().step, viewers: [...new Set(viewers.map((ws) => this.ctx.getTags(ws)[0]))] };
+  }
+
+  private viewers(closing?: WebSocket) {
+    return this.connections(closing).filter((ws) => ws.deserializeAttachment());
+  }
+
+  private updateReplay(ws: WebSocket, message: ReplayMessage) {
+    const game = this.room!.game;
+    if (!game?.result || !game.history) throw new RuleError("There's no replay for this game.");
+    if (message.type === "replay-leave") ws.serializeAttachment(null);
+    else {
+      const current = this.replay();
+      if (message.type === "replay-go" && !ws.deserializeAttachment()) throw new RuleError("You're not in the shared replay.");
+      // Joining goes to where the others are. With nobody there, it starts from the position asked for.
+      const step = message.type === "replay-join" && current ? current.step : Math.max(0, Math.min(game.history.length - 1, message.step));
+      for (const viewer of new Set([ws, ...this.viewers()])) viewer.serializeAttachment({ step });
+    }
+    const replay = this.replay();
+    for (const to of this.connections()) this.send(to, { type: "replay", replay, ack: to === ws && "n" in message ? message.n : undefined });
+  }
+
   private tick() {
     const r = this.room!;
     if (r.game && !r.game.result) r.game = advanceClock(r.game, Date.now());
@@ -252,6 +282,7 @@ export class GameRoom extends DurableObject<Env> {
       members: r.members.map((m) => ({ ...m, online: online.has(m.id) })),
       twoLetterWords: r.settings.showTwoLetterWords ? twoLetterWords(r.settings.wordList) : null,
       game: r.game && viewFor(r.game, userId),
+      replay: this.replay(closing),
       createdAt: r.createdAt,
       serverNow: Date.now(),
     };
@@ -301,7 +332,9 @@ export class GameRoom extends DurableObject<Env> {
   }
 }
 
-type ClientMessage = { type: "start" } | { type: "leave" } | { type: "action"; action: Action };
+/** `n` numbers a player's messages, so they can tell which ones the server has handled. */
+type ReplayMessage = { type: "replay-join" | "replay-go"; step: number; n: number } | { type: "replay-leave" };
+type ClientMessage = { type: "start" } | { type: "leave" } | { type: "action"; action: Action } | ReplayMessage;
 
 /** Browsers can send anything, so check the shape before the engine sees it. */
 function parseMessage(raw: string): ClientMessage {
@@ -312,7 +345,11 @@ function parseMessage(raw: string): ClientMessage {
   } catch {
     throw bad;
   }
-  if (m?.type === "start" || m?.type === "leave") return { type: m.type };
+  if (m?.type === "start" || m?.type === "leave" || m?.type === "replay-leave") return { type: m.type };
+  if (m?.type === "replay-join" || m?.type === "replay-go") {
+    if (!Number.isInteger(m.step) || !Number.isInteger(m.n)) throw bad;
+    return { type: m.type, step: m.step, n: m.n };
+  }
   const a = m?.type === "action" ? m.action : null;
   switch (a?.type) {
     case "pass": case "challenge": case "accept": case "resign": case "extend":

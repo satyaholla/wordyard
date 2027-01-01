@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type GameInfo } from "./api";
 import { Game } from "./Game";
-import { Replay } from "./Replay";
+import { RoomReplay } from "./RoomReplay";
 import { ErrorText, SettingsList } from "./ui";
 import { useRoom } from "./useRoom";
 
@@ -46,7 +46,10 @@ function Room({ id, userId, go }: Props) {
   const [replaying, setReplaying] = useState(false);
   if (!room) return <main className="center">Connecting…</main>;
   if (room.game?.history && replaying) {
-    return <Replay settings={room.settings} game={room.game} history={room.game.history} loadBest={() => api("GET", `games/${id}/best`)} onClose={() => setReplaying(false)} />;
+    return (
+      <RoomReplay live={live} room={room} userId={userId} settings={room.settings} game={room.game} history={room.game.history}
+        loadBest={() => api("GET", `games/${id}/best`)} onClose={() => setReplaying(false)} />
+    );
   }
   if (room.game) return <Game live={live} room={room} game={room.game} go={go} onReplay={() => setReplaying(true)} />;
 

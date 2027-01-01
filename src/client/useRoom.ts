@@ -7,6 +7,7 @@ export function useRoom(id: string, onClosed: () => void) {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<{ message: string; key: number } | null>(null);
   const [clockOffset, setClockOffset] = useState(0);
+  const [replayAck, setReplayAck] = useState(0);
   const socket = useRef<WebSocket | null>(null);
   const closed = useRef(onClosed);
   closed.current = onClosed;
@@ -32,6 +33,10 @@ export function useRoom(id: string, onClosed: () => void) {
           setConnected(true);
           setClockOffset(message.room.serverNow - Date.now());
           setRoom(message.room);
+        } else if (message.type === "replay") {
+          const { replay, ack } = message;
+          setRoom((r) => r && { ...r, replay });
+          if (ack) setReplayAck(ack);
         } else if (message.type === "error") setError({ message: message.message, key: Date.now() });
         else { stopped = true; closed.current(); }
       };
@@ -81,5 +86,5 @@ export function useRoom(id: string, onClosed: () => void) {
     else setError({ message: "You're offline. Reconnecting…", key: Date.now() });
   }, []);
 
-  return { room, connected, error, send, clockOffset };
+  return { room, connected, error, send, clockOffset, replayAck };
 }
