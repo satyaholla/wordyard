@@ -138,9 +138,10 @@ A ruleset uses a total clock, a per-move clock, or both. At least one is require
 ### Per-move clock
 
 - It restarts at the beginning of every turn.
-- If it runs out, the player loses their turn. Tiles they placed but did not submit return to their rack.
-- Any opponent can extend the current player's clock while it is running, as many times as they like.
-- An extension does not pause or add to the total clock. **(proposed)**
+- Any opponent can extend the current player's clock, as many times as they like.
+- If it runs out, the player can't move, and their opponents see a 10-second countdown. An opponent who extends the clock before the countdown ends gives the player the full extension from that moment.
+- If nobody does, the player loses their turn. Tiles they placed but did not submit return to their rack.
+- An extension does not add to the total clock. The total clock is paused during the countdown, but not otherwise. **(proposed)**
 
 ## 7. Disconnection
 
@@ -151,7 +152,7 @@ A ruleset uses a total clock, a per-move clock, or both. At least one is require
 ## 8. Information during the game
 
 - Every player can open a read-only rules panel at any time. It shows this game's settings and explains the rules that apply.
-- If the ruleset allows it, players can also open the full list of valid 2-letter words, taken from the word list in use.
+- If the ruleset allows it, players can also open the full list of valid 2-letter words, taken from the word list in use. In a replay, they always can.
 - Every player can open the bag panel. It shows how many tiles are left in the bag, and how many of each letter are not on the board or in their own hand.
 - In a 2-player game, once the bag is empty, the opponent's tiles can be worked out from what is visible. If the ruleset allows it, they are shown in the opponent's bubble.
 - Clocks keep running while any panel is open. **(proposed)**
@@ -181,10 +182,10 @@ A scoreless turn is a pass, an exchange, an undone play, or a turn lost to a fai
 
 ## 10. Replays
 
-Once a game is over, its players can replay it from the results. There is no setting for this.
+Once a game is over, its replay opens for its players by itself. Closing it shows the results, where they can open it again. There is no setting for this.
 
-- It opens at the final position. They can step through every move from there. Each position shows the board, scores, clocks, and every player's tiles.
-- **Show best play** is off at first, so there's time to think. While it's on, each position also shows the highest-scoring valid play for the player whose turn it is, in its own color on the board, with its words and points, and its main word's definition. Their tiles stay in the rack below. It also shows what they really did next.
+- It opens at the final position, with the result. They can step through every move from there. Each position shows the board, scores, clocks, and every player's tiles.
+- **Show best play** is off at first, so there's time to think. While it's on, each position also shows the highest-scoring valid play for the player whose turn it is, in its own color on the board, with its points and the definition of every word it makes. Their tiles stay in the rack below. It also shows what they really did next. It can be turned on at the final position too, where there's no play to show until they step back.
 - That play is only the one worth the most points, not necessarily the wisest. If several are worth the same, one of them is shown.
 - Nothing is suggested when a player can only accept or challenge a final play.
 - **Shared view** is off at first, so each player moves through the replay by themselves. While it's on, everyone who has it on sees the same position, and any of them can move it. Turning it on goes to where the others are, or shares the player's own position if nobody else is there. Turning it off stays at the current position. **Show best play** is always each player's own choice.

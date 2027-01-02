@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { FileError, readGame } from "../shared/gamefile";
 import { act, advanceClock, newGame, nextClockEvent, type Action, type GameState } from "../shared/engine";
 import { RuleError, type Placement } from "../shared/placement";
-import { mainWord, readBoard, type BestPlay, type Moment } from "../shared/replay";
+import { readBoard, type BestPlay, type Moment } from "../shared/replay";
 import type { Settings, WordListId } from "../shared/settings";
 import { viewFor, type Review, type RoomView, type ServerMessage, type SharedReplay } from "../shared/view";
 import type { User } from "./auth";
@@ -129,7 +129,14 @@ export class GameRoom extends DurableObject<Env> {
           return { word, valid, text: valid ? define(list, word) : null };
         });
       }
-      return { ok: true, review: { settings, date, game: viewFor(game, ""), best: installed ? bestPlaysIn(game.history!, list) : null } };
+      return {
+        ok: true,
+        review: {
+          settings, date, game: viewFor(game, ""),
+          best: installed ? bestPlaysIn(game.history!, list) : null,
+          twoLetterWords: installed ? twoLetterWords(list) : null,
+        },
+      };
     } catch (e) {
       if (e instanceof FileError) return { ok: false, error: e.message };
       throw e;
@@ -280,7 +287,7 @@ export class GameRoom extends DurableObject<Env> {
       id: r.id, status: r.status, hostId: r.hostId, rulesetName: r.rulesetName, settings: r.settings,
       maxPlayers: r.maxPlayers, hasPassword: !!r.password,
       members: r.members.map((m) => ({ ...m, online: online.has(m.id) })),
-      twoLetterWords: r.settings.showTwoLetterWords ? twoLetterWords(r.settings.wordList) : null,
+      twoLetterWords: r.settings.showTwoLetterWords || r.status === "over" ? twoLetterWords(r.settings.wordList) : null,
       game: r.game && viewFor(r.game, userId),
       replay: this.replay(closing),
       createdAt: r.createdAt,
@@ -372,9 +379,7 @@ function parseMessage(raw: string): ClientMessage {
 const bestPlaysIn = (history: Moment[], list: WordListId) =>
   history.map((m): BestPlay | null => {
     const play = m.turn === null ? null : bestPlay(readBoard(m.board), [...m.racks[m.turn]], lexicon(list));
-    if (!play) return null;
-    const word = mainWord(play);
-    return { ...play, definition: { word, text: define(list, word) } };
+    return play && { ...play, definitions: [...new Set(play.words)].map((word) => ({ word, valid: true, text: define(list, word) })) };
   });
 
 const random = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0] % n;

@@ -238,16 +238,46 @@ describe("clocks", () => {
   it("immediate loss at zero", () =>
     expect(advanceClock(game(["CAT", "DOG"], { overtime: "loss" }), 25 * MIN).result).toMatchObject({ winners: [1] }));
   it("a per-move timeout skips the turn and closes the challenge window", () => {
-    const g = advanceClock(play(game(["CTAXXXX", "DOGXXXX"], { clock: "move" }), 0, word("CTA", 7, 7)), 120_000);
-    expect([g.turn, g.pending, g.moveDeadline]).toEqual([0, null, 240_000]);
+    const g = advanceClock(play(game(["CTAXXXX", "DOGXXXX"], { clock: "move" }), 0, word("CTA", 7, 7)), 130_000);
+    expect([g.turn, g.pending, g.moveDeadline]).toEqual([0, null, 250_000]);
   });
   it("replays several missed timeouts and ends at the scoreless limit", () => {
     const g = advanceClock(game(["CAT", "DOG"], { clock: "move" }), 60 * MIN);
     expect(g.log.filter((l) => l.type === "timeout")).toHaveLength(6);
     expect(g.result?.reason).toBe("scoreless");
   });
-  it("rejects a move sent after time ran out", () =>
-    expect(() => run(game(["CAT", "DOG"], { clock: "move" }), 0, { type: "pass" }, 120_000)).toThrow(/turn/));
+  it("rejects a move sent after time ran out", () => {
+    const g = game(["CAT", "DOG"], { clock: "move" });
+    for (const now of [120_000, 129_999]) expect(() => run(g, 0, { type: "pass" }, now)).toThrow(/out of time/);
+    expect(() => run(g, 0, { type: "pass" }, 130_000)).toThrow(/turn/);
+    expect(run(g, 0, { type: "resign" }, 125_000).result?.winners).toEqual([1]);
+  });
+  it("gives opponents 10 seconds to add time once it runs out", () => {
+    const g = game(["CAT", "DOG"], { clock: "move" });
+    expect(nextClockEvent(g)).toBe(130_000);
+    expect(advanceClock(g, 129_999).log).toEqual([]);
+    expect(advanceClock(g, 130_000).log).toEqual([{ type: "timeout", player: 0 }]);
+    expect(() => run(g, 1, { type: "extend" }, 130_000)).toThrow(/opponents/);
+    // The player gets all of the added time, however late it was.
+    const more = run(g, 1, { type: "extend" }, 129_000);
+    expect(more.moveDeadline).toBe(189_000);
+    expect(run(more, 0, { type: "pass" }, 188_999).turn).toBe(1);
+  });
+  it("pauses the total clock while opponents decide", () => {
+    const g = game(["CAT", "DOG"], { clock: "both", overtime: "loss", totalMinutes: 3 });
+    expect(advanceClock(g, 130_000).players[0].usedMs).toBe(120_000);
+    const more = run(g, 1, { type: "extend" }, 128_000);
+    expect(run(more, 0, { type: "pass" }, 138_000).players[0].usedMs).toBe(130_000);
+    expect(nextClockEvent(more)).toBe(188_000);
+    expect(advanceClock(more, 188_000).log).toEqual([{ type: "forfeit", player: 0 }]);
+  });
+  it("can't forfeit on the total clock while it's paused", () => {
+    const g = game(["CAT", "DOG"], { clock: "both", overtime: "loss", totalMinutes: 2, moveSeconds: 115 });
+    expect(nextClockEvent(g)).toBe(125_000);
+    expect(advanceClock(g, 125_000).log).toEqual([{ type: "timeout", player: 0 }]);
+    const even = game(["CAT", "DOG"], { clock: "both", overtime: "loss", totalMinutes: 2 });
+    expect(advanceClock(even, 120_000).log).toEqual([{ type: "forfeit", player: 0 }]);
+  });
   it("opponents can extend repeatedly; the current player can't", () => {
     let g = game(["CAT", "DOG"], { clock: "both" });
     expect(() => run(g, 0, { type: "extend" })).toThrow(/opponents/);

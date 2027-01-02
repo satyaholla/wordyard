@@ -115,11 +115,11 @@ details[open] summary { margin-bottom: 14px; }
 .players .gone { opacity: .6; }
 .players .name { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .players .detail { flex: none; color: var(--muted); font-size: .85rem; }
-.players .score, .players .clock { font-size: 1.35rem; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.players .score, .clock { font-size: 1.35rem; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; }
 .players .score { white-space: nowrap; }
 .players small { font-size: .85rem; font-weight: 400; color: var(--muted); }
-.players .clock.over { color: #a3180e; }
-.move-clock { display: block; text-align: right; font-size: .85rem; font-variant-numeric: tabular-nums; color: var(--accent); }
+.clock.over { color: #a3180e; }
+.time-up { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: var(--panel); border: 2px solid var(--accent); border-radius: 8px; }
 .players li > .known { justify-content: flex-start; align-items: center; gap: 3px; margin-top: 6px; }
 .known .tile { flex: 0 1 30px; min-width: 0; height: 30px; font-size: 16px; }
 .tile-counts { display: grid; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 10px; }
@@ -172,10 +172,9 @@ details[open] summary { margin-bottom: 14px; }
 .replay-controls { width: var(--board); display: flex; align-items: center; gap: 6px; }
 .replay-controls input { flex: 1; min-width: 0; min-height: 40px; padding: 0; accent-color: var(--accent); }
 .replay-controls button { flex: none; min-width: 44px; padding: 0 10px; font-size: 1.1rem; }
-.shared { width: var(--board); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.replay-options { width: var(--board); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
 .game.replay .topbar { gap: 12px; }
 .replay .status { min-height: 7.5em; align-content: start; align-items: start; }
-.whose-turn { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 16px; }
 .best-text { color: var(--best); font-weight: 600; overflow-wrap: anywhere; }
 .badge.best { background: var(--best); }
 .replay .known { min-height: 30px; }
@@ -207,9 +206,8 @@ details[open] summary { margin-bottom: 14px; }
 }
 @media (min-width: 960px) {
   .game { --board: min(100vw - 380px, 100dvh - 296px, 760px); display: grid; grid-template-columns: 1fr 320px; grid-template-rows: auto auto 1fr; column-gap: 16px; }
-  /* Leaves room for the best play's definition and the shared view checkbox, so the rack still fits. */
-  .game.replay { --board: min(100vw - 380px, 100dvh - 324px, 760px); }
-  .game.replay:has(.shared) { --board: min(100vw - 380px, 100dvh - 368px, 760px); }
+  /* Leaves room for the rack and a few definitions below the board. */
+  .game.replay { --board: min(100vw - 380px, 100dvh - 368px, 760px); }
   .game .topbar { grid-column: 1 / -1; }
   .game .table { grid-column: 1; grid-row: 2 / 4; padding: 12px 8px; }
   .players { grid-column: 2; grid-row: 2; flex-direction: column; padding: 12px 16px 0 0; }

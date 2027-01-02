@@ -2,11 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { BONUSES, CENTER, RACK_SIZE, SIZE, unseenTiles } from "../shared/board";
 import type { Action } from "../shared/engine";
 import { evaluate } from "../shared/placement";
-import { exchangeLimit, WORD_LISTS } from "../shared/settings";
+import { exchangeLimit, RESCUE_SECONDS, WORD_LISTS } from "../shared/settings";
 import type { GameView, RoomView } from "../shared/view";
 import { placeBadge } from "./badge";
 import { downloadGame } from "./download";
-import { BONUS_LABEL, DefinitionCredit, Definitions, describe, formatTime, listNames, Outcome, TileFace } from "./parts";
+import { BONUS_LABEL, DefinitionCredit, Definitions, describe, formatTime, LETTERS, listNames, Outcome, TileFace, TwoLetterWords } from "./parts";
 import { moveToSlot, shifts, slotAt, slotPitch, TILE_HEIGHT, tileWidth } from "./rack";
 import { Dialog, SettingsList } from "./ui";
 import type { useRoom } from "./useRoom";
@@ -25,7 +25,6 @@ interface Press {
   grabX: number; grabY: number; lift: number; scale: number; width: number; pitch: number; moved: boolean;
 }
 
-const LETTERS = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 let nextTileId = 1;
 
 /** Keeps the player's own tile order when the server sends a new rack. */
@@ -55,6 +54,8 @@ export function Game({ live, room, game, go, onReplay }: {
 
   const myTurn = !game.result && game.turn === game.me;
   const mustDecide = myTurn && !!game.pending?.final;
+  const timeUp = useTimeUp(game.moveDeadline, clockOffset);
+  const canMove = myTurn && !timeUp;
   const canExchange = exchangeLimit(room.settings, game.bagCount);
   const opponents = game.players.filter((_, i) => i !== game.me);
   const name = (i: number) => (i === game.me ? "You" : game.players[i].name);
@@ -102,7 +103,7 @@ export function Game({ live, room, game, go, onReplay }: {
 
   const action = (a: Action) => send({ type: "action", action: a });
   const submit = () => {
-    if (myTurn && !mustDecide && preview && !preview.problem)
+    if (canMove && !mustDecide && preview && !preview.problem)
       action({ type: "play", placements: draft.map(({ cell, letter, blank }) => ({ cell, letter, blank })) });
   };
 
@@ -311,16 +312,25 @@ export function Game({ live, room, game, go, onReplay }: {
               <Definitions words={latestMove.definitions} wordList={wordList} />
             </div>
           )}
+          {timeUp && (
+            <div className="time-up">
+              <Countdown to={game.moveDeadline! + RESCUE_SECONDS * 1000} clockOffset={clockOffset} />
+              <p>
+                <strong>{myTurn ? "You're" : `${name(game.turn)} is`} out of time.</strong>{" "}
+                {!myTurn ? "Without more time, the turn is lost." : `Your turn is lost unless ${opponents.length === 1 ? opponents[0].name : "an opponent"} gives you more.`}
+              </p>
+            </div>
+          )}
           {pending && myTurn && (
             <div className="prompt">
               <p><strong>{name(pending.player)}</strong> played {pending.words.join(", ")} for {pending.score}.
                 {pending.final && " That was their last tile."}</p>
-              {pending.final && <button className="primary" onClick={() => action({ type: "accept" })}>Accept</button>}
-              <button onClick={() => action({ type: "challenge" })}>Challenge</button>
+              {pending.final && <button className="primary" disabled={timeUp} onClick={() => action({ type: "accept" })}>Accept</button>}
+              <button disabled={timeUp} onClick={() => action({ type: "challenge" })}>Challenge</button>
             </div>
           )}
           {problem ? <p className="error">{problem}</p>
-            : game.result || mustDecide ? null
+            : game.result || mustDecide || timeUp ? null
             : exchange ? <p>{canExchange < RACK_SIZE ? `Choose up to ${canExchange} ${canExchange === 1 ? "tile" : "tiles"} to exchange.` : "Choose the tiles to exchange."}</p>
             : preview?.problem ? <p>{preview.problem}</p>
             : preview ? <p className="sr-only">This play scores {preview.score}.</p>
@@ -341,22 +351,22 @@ export function Game({ live, room, game, go, onReplay }: {
           </div>
           <div className="buttons">
             {exchange ? <>
-              <button className="primary" disabled={!exchange.length || !myTurn}
+              <button className="primary" disabled={!exchange.length || !canMove}
                 onClick={() => { action({ type: "exchange", tiles: exchange.map((id) => tileById(id)!.letter) }); setExchange(null); }}>
                 Exchange {exchange.length || ""}
               </button>
               <button onClick={() => setExchange(null)}>Cancel</button>
             </> : <>
-              <button className="primary play" disabled={!myTurn || mustDecide || !preview || !!preview.problem} onClick={submit}>
+              <button className="primary play" disabled={!canMove || mustDecide || !preview || !!preview.problem} onClick={submit}>
                 {score === null ? "Play" : <>Play for <b>{score}</b></>}
               </button>
               {draft.length ? <button onClick={() => setDraft([])}>Recall</button>
                 : <button onClick={() => setTiles((t) => [...t].sort(() => Math.random() - 0.5))}>Shuffle</button>}
-              <button disabled={!myTurn || mustDecide || !canExchange}
+              <button disabled={!canMove || mustDecide || !canExchange}
                 onClick={() => { setDraft([]); setSelected(null); setExchange([]); }}>Exchange</button>
-              <button disabled={!myTurn || mustDecide} onClick={() => confirm("Pass your turn?") && action({ type: "pass" })}>Pass</button>
+              <button disabled={!canMove || mustDecide} onClick={() => confirm("Pass your turn?") && action({ type: "pass" })}>Pass</button>
               {!myTurn && game.moveDeadline !== null && (
-                <button onClick={() => action({ type: "extend" })}>Give {name(game.turn)} {room.settings.extensionSeconds} sec</button>
+                <button className={timeUp ? "primary" : ""} onClick={() => action({ type: "extend" })}>Give {name(game.turn)} {room.settings.extensionSeconds} sec</button>
               )}
             </>}
           </div>
@@ -440,34 +450,39 @@ function BagContents({ game }: { game: GameView }) {
   );
 }
 
-function TwoLetterWords({ words, byLast, onChange }: { words: string[]; byLast: boolean; onChange: (byLast: boolean) => void }) {
-  const key = byLast ? 1 : 0;
-  const option = (label: string, value: boolean) => (
-    <label><input type="radio" name="group-by" checked={byLast === value} onChange={() => onChange(value)} />{label}</label>
-  );
-  return (
-    <>
-      <fieldset className="segmented"><legend>Group by</legend>{option("First letter", false)}{option("Last letter", true)}</fieldset>
-      <dl className="word-groups">
-        {LETTERS.map((letter) => ({ letter, group: words.filter((w) => w[key] === letter) })).filter((g) => g.group.length).map(({ letter, group }) => (
-          <div key={letter}>
-            <dt>{letter}</dt>
-            <dd>{group.map((w) => <span key={w}>{byLast ? <>{w[0]}<b>{w[1]}</b></> : <><b>{w[0]}</b>{w[1]}</>}</span>)}</dd>
-          </div>
-        ))}
-      </dl>
-    </>
-  );
+/** The server's time, updated often enough for a clock. */
+function useServerNow(clockOffset: number, ticking = true) {
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    if (!ticking) return;
+    const timer = setInterval(() => redraw((n) => n + 1), 250);
+    return () => clearInterval(timer);
+  }, [ticking]);
+  // Read on every draw, because a time kept from the last tick would be behind when a new clock starts.
+  return Date.now() + clockOffset;
+}
+
+/** Whether the current player is out of time for this move. Opponents can then still add more for a few seconds. */
+function useTimeUp(moveDeadline: number | null, clockOffset: number) {
+  const [timeUp, setTimeUp] = useState(false);
+  useLayoutEffect(() => {
+    const left = moveDeadline === null ? Infinity : moveDeadline - clockOffset - Date.now();
+    setTimeUp(left <= 0);
+    if (left <= 0 || left === Infinity) return;
+    const timer = setTimeout(() => setTimeUp(true), left);
+    return () => clearTimeout(timer);
+  }, [moveDeadline, clockOffset]);
+  return timeUp;
+}
+
+function Countdown({ to, clockOffset }: { to: number; clockOffset: number }) {
+  return <span className="clock over" role="timer">{formatTime(Math.max(0, to - useServerNow(clockOffset)))}</span>;
 }
 
 function Scoreboard({ room, game, clockOffset }: { room: RoomView; game: GameView; clockOffset: number }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (game.result) return;
-    const timer = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(timer);
-  }, [!!game.result]);
-  const serverNow = now + clockOffset;
+  const serverNow = useServerNow(clockOffset, !game.result);
+  const moveLeft = game.moveDeadline === null ? null : Math.max(0, game.moveDeadline - serverNow);
+  const moveClock = moveLeft !== null && <span className={`clock ${moveLeft ? "" : "over"}`}>{formatTime(moveLeft)}</span>;
   const s = room.settings;
   // With two players and an empty bag, the unseen tiles are exactly the opponent's rack.
   const known = s.showOpponentTiles && !game.result && game.players.length === 2 && game.bagCount === 0
@@ -476,7 +491,8 @@ function Scoreboard({ room, game, clockOffset }: { room: RoomView; game: GameVie
     <ul className="players">
       {game.players.map((p, i) => {
         const current = !game.result && game.turn === i;
-        const used = p.usedMs + (current ? Math.max(0, serverNow - game.turnStartedAt) : 0);
+        // The total clock stops once time for the move runs out.
+        const used = p.usedMs + (current ? Math.max(0, Math.min(serverNow, game.moveDeadline ?? Infinity) - game.turnStartedAt) : 0);
         const left = s.totalMinutes * 60_000 - used;
         const member = room.members.find((m) => m.id === p.id);
         return (
@@ -489,11 +505,9 @@ function Scoreboard({ room, game, clockOffset }: { room: RoomView; game: GameVie
             </div>
             <div>
               <span className="score">{p.score} <small>{Math.abs(p.score) === 1 ? "pt" : "pts"}</small></span>
-              {s.clock !== "move" && <span className={`clock ${left < 0 ? "over" : ""}`}>{formatTime(left)}</span>}
+              {s.clock !== "move" ? <span className={`clock ${left < 0 ? "over" : ""}`}>{formatTime(left)}</span> : current && moveClock}
             </div>
-            {current && game.moveDeadline !== null && (
-              <span className="move-clock">{formatTime(Math.max(0, game.moveDeadline - serverNow))} left this move</span>
-            )}
+            {s.clock === "both" && current && <div><span className="detail">This move</span>{moveClock}</div>}
             {known && i !== game.me && (
               <div className="known" role="img" aria-label={`Holding ${known.map((t) => (t === "?" ? "blank" : t)).join(", ")}`}>
                 {known.map((t, n) => <TileFace key={n} letter={t === "?" ? "" : t} blank={t === "?"} />)}

@@ -4,6 +4,7 @@ import { LETTER_VALUES } from "../shared/board";
 import type { Definition, LogEntry } from "../shared/engine";
 import type { GameView } from "../shared/view";
 
+export const LETTERS = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 export const BONUS_LABEL = { TW: "3W", DW: "2W", TL: "3L", DL: "2L" };
 
 export function TileFace({ letter, blank, id, className = "", onPointerDown }: {
@@ -36,6 +37,26 @@ export function DefinitionCredit() {
       Definitions come from the word list if it has them. Otherwise they come from <a href="https://en.wiktionary.org" target="_blank" rel="noreferrer">Wiktionary</a>,
       shortened, under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a>, or from Collins.
     </p>
+  );
+}
+
+export function TwoLetterWords({ words, byLast, onChange }: { words: string[]; byLast: boolean; onChange: (byLast: boolean) => void }) {
+  const key = byLast ? 1 : 0;
+  const option = (label: string, value: boolean) => (
+    <label><input type="radio" name="group-by" checked={byLast === value} onChange={() => onChange(value)} />{label}</label>
+  );
+  return (
+    <>
+      <fieldset className="segmented"><legend>Group by</legend>{option("First letter", false)}{option("Last letter", true)}</fieldset>
+      <dl className="word-groups">
+        {LETTERS.map((letter) => ({ letter, group: words.filter((w) => w[key] === letter) })).filter((g) => g.group.length).map(({ letter, group }) => (
+          <div key={letter}>
+            <dt>{letter}</dt>
+            <dd>{group.map((w) => <span key={w}>{byLast ? <>{w[0]}<b>{w[1]}</b></> : <><b>{w[0]}</b>{w[1]}</>}</span>)}</dd>
+          </div>
+        ))}
+      </dl>
+    </>
   );
 }
 

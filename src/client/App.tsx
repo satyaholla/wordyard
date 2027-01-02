@@ -37,7 +37,7 @@ export function App() {
   if (gameId) return <GamePage key={gameId} id={gameId} userId={me.user.id} go={go} />;
   if (path === "/review" && review) {
     return (
-      <Replay settings={review.settings} game={review.game} history={review.game.history!} onClose={() => go("/")}
+      <Replay settings={review.settings} game={review.game} history={review.game.history!} twoLetterWords={review.twoLetterWords} onClose={() => go("/")}
         loadBest={async () => {
           if (!review.best) throw new Error(`Best plays aren't available, because this site doesn't have the ${WORD_LISTS[review.settings.wordList]} word list.`);
           return review.best;

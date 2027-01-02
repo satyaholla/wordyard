@@ -2,7 +2,7 @@
 import { fullBag, RACK_SIZE, rackValue, SIZE } from "./board";
 import { evaluate, RuleError, type Board, type Placement } from "./placement";
 import { snapshot, type Moment } from "./replay";
-import { exchangeLimit, type Settings } from "./settings";
+import { exchangeLimit, RESCUE_SECONDS, type Settings } from "./settings";
 
 export interface Player {
   id: string;
@@ -50,6 +50,7 @@ export interface GameState {
   board: Board;
   turn: number;
   turnStartedAt: number;
+  /** When time for this move runs out. Opponents then have RESCUE_SECONDS to add more, with the total clock paused. */
   moveDeadline: number | null;
   pending: Pending | null;
   scoreless: number;
@@ -129,11 +130,14 @@ function apply(g: GameState, playerId: string, action: Action, ctx: Context) {
   if (action.type === "extend") {
     if (me === g.turn) throw new RuleError("Only opponents can add time.");
     if (g.moveDeadline === null) throw new RuleError("This game has no per-move clock.");
-    g.moveDeadline += g.settings.extensionSeconds * 1000;
+    const late = Math.max(0, ctx.now - g.moveDeadline);
+    g.turnStartedAt += late;
+    g.moveDeadline += late + g.settings.extensionSeconds * 1000;
     return;
   }
 
   if (me !== g.turn) throw new RuleError("It's not your turn.");
+  if (g.moveDeadline !== null && ctx.now >= g.moveDeadline) throw new RuleError("You're out of time for this move.");
   if (action.type === "challenge") return challenge(g, me, ctx);
   if (action.type === "accept") {
     if (!g.pending?.final) throw new RuleError("There's nothing to accept.");
@@ -237,16 +241,21 @@ function record(g: GameState) {
 }
 
 /** When the clock will next change the game by itself, if ever. */
-export function nextClockEvent(g: GameState): number | null {
+export const nextClockEvent = (g: GameState): number | null => nextRunOut(g)?.at ?? null;
+
+function nextRunOut(g: GameState): { type: "forfeit" | "timeout"; at: number } | null {
   if (g.result) return null;
-  return Math.min(forfeitAt(g), g.moveDeadline ?? Infinity);
+  const at = forfeitAt(g);
+  // The total clock can't run out after the move clock has, since it's paused.
+  if (g.moveDeadline === null || at <= g.moveDeadline) return { type: "forfeit", at };
+  return { type: "timeout", at: g.moveDeadline + RESCUE_SECONDS * 1000 };
 }
 
 /** Applies every clock event up to `now`, each at the moment it was due. */
 export function advanceClock(state: GameState, now: number): GameState {
   const g = structuredClone(state);
-  for (let at = nextClockEvent(g); at !== null && at <= now; at = nextClockEvent(g)) {
-    runOut(g, forfeitAt(g) <= at ? "forfeit" : "timeout", at);
+  for (let next = nextRunOut(g); next && next.at <= now; next = nextRunOut(g)) {
+    runOut(g, next.type, next.at);
     record(g);
   }
   return g;
@@ -297,7 +306,7 @@ function startTurn(g: GameState, who: number, now: number) {
 }
 
 function stopClock(g: GameState, now: number) {
-  g.players[g.turn].usedMs += now - g.turnStartedAt;
+  g.players[g.turn].usedMs += Math.min(now, g.moveDeadline ?? Infinity) - g.turnStartedAt;
   g.turnStartedAt = now;
 }
 

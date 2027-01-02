@@ -1,5 +1,5 @@
 // Positions from a finished game, one after each entry in its log, for replaying it.
-import type { GameState } from "./engine";
+import type { Definition, GameState } from "./engine";
 import type { Board, Placement } from "./placement";
 
 export interface Moment {
@@ -20,13 +20,9 @@ export interface BestPlay {
   placements: Placement[];
   words: string[];
   score: number;
-  /** What its main word means, or null if that isn't known. */
-  definition: { word: string; text: string | null };
+  /** One for each different word. */
+  definitions: Definition[];
 }
-
-/** The word a play was made for, rather than the ones it also formed. A single tile can make two, so then it's the longer. */
-export const mainWord = ({ placements, words }: Pick<BestPlay, "placements" | "words">) =>
-  placements.length > 1 ? words[0] : words.reduce((a, b) => (b.length > a.length ? b : a));
 
 export const snapshot = (g: GameState): Moment => ({
   turn: g.result || g.pending?.final ? null : g.turn,

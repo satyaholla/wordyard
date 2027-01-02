@@ -77,6 +77,9 @@ export function parseSettings(input: unknown): Settings | string {
   return Object.fromEntries(Object.keys(DEFAULT_SETTINGS).map((k) => [k, s[k]])) as unknown as Settings;
 }
 
+/** Once a player runs out of time for a move, how long their opponents have to give them more before the turn is lost. */
+export const RESCUE_SECONDS = 10;
+
 /** Fills in settings added since these were saved. */
 export const upgradeSettings = (saved: Partial<Settings>): Settings => ({ ...DEFAULT_SETTINGS, ...saved });
 
@@ -99,7 +102,7 @@ export function describeSettings(s: Settings): { label: string; text: string }[]
   if (s.clock !== "total")
     out.push({
       label: "Per-move clock",
-      text: `${s.moveSeconds} sec per turn. Running out loses the turn. Opponents can add ${s.extensionSeconds} sec at a time.`,
+      text: `${s.moveSeconds} sec per turn. Opponents can add ${s.extensionSeconds} sec at a time, until ${RESCUE_SECONDS} sec after it runs out. Then the turn is lost.`,
     });
   out.push({
     label: "Challenges",
@@ -120,7 +123,7 @@ export function describeSettings(s: Settings): { label: string; text: string }[]
       ? `Allowed until the bag is empty. With fewer than ${RACK_SIZE} tiles left, you can exchange up to that many.`
       : `Allowed while the bag has at least ${RACK_SIZE} tiles.`,
   });
-  out.push({ label: "2-letter words", text: s.showTwoLetterWords ? "List available during the game." : "List not shown." });
+  out.push({ label: "2-letter words", text: s.showTwoLetterWords ? "List available during the game." : "List not shown until the game is over." });
   out.push({
     label: "Opponent's tiles",
     text: s.showOpponentTiles ? "Shown in 2-player games once the bag is empty." : "Never shown during the game.",

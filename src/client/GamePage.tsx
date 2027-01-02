@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type GameInfo } from "./api";
+import { downloadGame } from "./download";
 import { Game } from "./Game";
 import { RoomReplay } from "./RoomReplay";
 import { ErrorText, SettingsList } from "./ui";
@@ -43,15 +44,18 @@ function Room({ id, userId, go }: Props) {
   const live = useRoom(id, useCallback(() => go("/"), [go]));
   const { room, connected, error, send } = live;
   const [copied, setCopied] = useState(false);
-  const [replaying, setReplaying] = useState(false);
+  // A game goes straight to its replay once it's over. Closing that shows the results.
+  const [replaying, setReplaying] = useState(true);
   if (!room) return <main className="center">Connecting…</main>;
-  if (room.game?.history && replaying) {
+  const { game } = room;
+  if (game?.history && replaying) {
+    const { history } = game;
     return (
-      <RoomReplay live={live} room={room} userId={userId} settings={room.settings} game={room.game} history={room.game.history}
-        loadBest={() => api("GET", `games/${id}/best`)} onClose={() => setReplaying(false)} />
+      <RoomReplay live={live} room={room} userId={userId} settings={room.settings} game={game} history={history} twoLetterWords={room.twoLetterWords}
+        loadBest={() => api("GET", `games/${id}/best`)} onClose={() => setReplaying(false)} onDownload={() => downloadGame(room, game, history)} />
     );
   }
-  if (room.game) return <Game live={live} room={room} game={room.game} go={go} onReplay={() => setReplaying(true)} />;
+  if (game) return <Game live={live} room={room} game={game} go={go} onReplay={() => setReplaying(true)} />;
 
   const isHost = room.hostId === userId;
   return (

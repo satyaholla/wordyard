@@ -37,6 +37,7 @@ export interface RoomView {
   maxPlayers: number;
   hasPassword: boolean;
   members: { id: string; name: string; online: boolean }[];
+  /** Null during a game that doesn't show them. */
   twoLetterWords: string[] | null;
   game: GameView | null;
   /** Null if nobody is in it. */
@@ -53,6 +54,8 @@ export interface Review {
   game: GameView;
   /** Null if the game's word list isn't installed. */
   best: (BestPlay | null)[] | null;
+  /** Also null in that case. */
+  twoLetterWords: string[] | null;
 }
 
 export type ServerMessage =

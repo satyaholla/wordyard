@@ -3,7 +3,7 @@ import { CENTER, SIZE } from "../shared/board";
 import { evaluate, neighbors, type Board, type Placement } from "../shared/placement";
 import type { BestPlay } from "../shared/replay";
 
-type Play = Omit<BestPlay, "definition">;
+type Play = Omit<BestPlay, "definitions">;
 
 /**
  * A word list as a tree of letters. The branches from each point are stored side by side, and each one holds

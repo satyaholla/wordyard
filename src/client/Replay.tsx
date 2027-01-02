@@ -4,10 +4,15 @@ import { readBoard, type BestPlay, type Moment } from "../shared/replay";
 import { WORD_LISTS, type Settings } from "../shared/settings";
 import type { GameView } from "../shared/view";
 import { placeBadge } from "./badge";
-import { BONUS_LABEL, DefinitionCredit, Definitions, describe, formatTime, listNames, Outcome, TileFace } from "./parts";
+import { BONUS_LABEL, DefinitionCredit, Definitions, describe, formatTime, listNames, Outcome, TileFace, TwoLetterWords } from "./parts";
+import { Dialog } from "./ui";
 
 export interface ReplayProps {
   settings: Settings; game: GameView; history: Moment[]; loadBest: () => Promise<(BestPlay | null)[]>; onClose: () => void;
+  /** Null if the game's word list isn't installed. */
+  twoLetterWords: string[] | null;
+  /** Left out for a game that came from a file. */
+  onDownload?: () => void;
   /** For a game whose players can look at the same position together. `on` is whether this player is. */
   shared?: {
     on: boolean; onToggle: (on: boolean) => void; step: number; onStep: (to: number) => void;
@@ -16,11 +21,13 @@ export interface ReplayProps {
 }
 
 /** Steps through a finished game. Step n is the position after n moves, with the next player about to move. */
-export function Replay({ settings: s, game, history, loadBest, onClose, shared }: ReplayProps) {
+export function Replay({ settings: s, game, history, loadBest, onClose, twoLetterWords, onDownload, shared }: ReplayProps) {
   const [ownStep, setOwnStep] = useState(history.length - 1);
   const [showBest, setShowBest] = useState(false);
   const [best, setBest] = useState<(BestPlay | null)[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [wordsOpen, setWordsOpen] = useState(false);
+  const [wordsByLast, setWordsByLast] = useState(false);
   const last = history.length - 1;
   const step = shared?.step ?? ownStep;
   const stuck = !!shared?.on && !shared.connected;
@@ -37,7 +44,7 @@ export function Replay({ settings: s, game, history, loadBest, onClose, shared }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The slider handles its own arrow keys.
-      if (e.metaKey || e.ctrlKey || e.altKey || (e.target as Element).closest("input[type=range]")) return;
+      if (wordsOpen || e.metaKey || e.ctrlKey || e.altKey || (e.target as Element).closest("input[type=range]")) return;
       const to = { ArrowLeft: step - 1, ArrowRight: step + 1, Home: 0, End: last }[e.key];
       if (to === undefined) return;
       e.preventDefault();
@@ -45,7 +52,7 @@ export function Replay({ settings: s, game, history, loadBest, onClose, shared }
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [step, last, stuck]);
+  }, [step, last, stuck, wordsOpen]);
 
   // Keep the current move in view, by scrolling only the list and never the page.
   const log = useRef<HTMLElement>(null);
@@ -70,6 +77,7 @@ export function Replay({ settings: s, game, history, loadBest, onClose, shared }
       <header className="topbar">
         <button className="quiet" onClick={onClose}>Close replay</button>
         <span className="grow" />
+        {twoLetterWords && <button className="quiet" onClick={() => setWordsOpen(true)}>2-letter words</button>}
         <span>{WORD_LISTS[s.wordList]}</span>
         <span>Bag ({now.bagCount})</span>
       </header>
@@ -114,8 +122,9 @@ export function Replay({ settings: s, game, history, loadBest, onClose, shared }
           <button aria-label="Next move" disabled={stuck || step === last} onClick={() => go(step + 1)}>▶︎</button>
           <button aria-label="Last position" disabled={stuck || step === last} onClick={() => go(last)}>⏭︎</button>
         </div>
-        {shared && (
-          <div className="shared">
+        <div className="replay-options">
+          <label className="check"><input type="checkbox" checked={showBest} onChange={(e) => setShowBest(e.target.checked)} />Show best play</label>
+          {shared && <>
             <label className="check"><input type="checkbox" checked={shared.on} onChange={(e) => shared.onToggle(e.target.checked)} />Shared view</label>
             <span className={problem ? "error" : "hint"} role="status">
               {problem
@@ -123,29 +132,33 @@ export function Replay({ settings: s, game, history, loadBest, onClose, shared }
                   : shared.on ? `With ${listNames(shared.others)}. Anyone here can move it.`
                   : `${listNames(shared.others)} ${shared.others.length > 1 ? "are" : "is"} here.`)}
             </span>
-          </div>
-        )}
+          </>}
+        </div>
+
+        {/* Above the text, which can be long, so that it stays in place. */}
+        {now.turn !== null && <Tiles className="rack" rack={now.racks[now.turn]} />}
 
         <div className="status" aria-live="polite">
           {now.turn !== null && <>
-            <div className="whose-turn">
+            <p>
               <strong>{now.turn === game.me ? "Your turn." : `${name(now.turn)}'s turn.`}</strong>
-              <label className="check"><input type="checkbox" checked={showBest} onChange={(e) => setShowBest(e.target.checked)} />Show best play</label>
-            </div>
+              {/* What they really played can give the best play away. */}
+              {showBest && next && ` Next: ${describe(next, name)}.`}
+            </p>
             {!showBest ? null
               : error ? <p className="error">{error}</p>
               : !best ? <p>Finding the best play…</p>
               : top ? <>
                 <p className="best-text">Highest-scoring play: {top.words.join(", ")} for {top.score}</p>
-                <Definitions words={[{ ...top.definition, valid: true }]} wordList={WORD_LISTS[s.wordList]} />
+                <Definitions words={top.definitions} wordList={WORD_LISTS[s.wordList]} />
               </>
               : <p>No valid play was possible.</p>}
           </>}
-          {/* What they really played can give the best play away. */}
-          {!next ? <Outcome game={game} name={name} /> : (showBest || now.turn === null) && <p>Next: {describe(next, name)}.</p>}
+          {!next ? <>
+            <Outcome game={game} name={name} />
+            {onDownload && <div className="buttons"><button onClick={onDownload}>Download game</button></div>}
+          </> : now.turn === null && <p>Next: {describe(next, name)}.</p>}
         </div>
-
-        {now.turn !== null && <Tiles className="rack" rack={now.racks[now.turn]} />}
       </div>
 
       <section className="log" ref={log}>
@@ -161,6 +174,12 @@ export function Replay({ settings: s, game, history, loadBest, onClose, shared }
         </ol>
         <DefinitionCredit />
       </section>
+
+      {wordsOpen && twoLetterWords && (
+        <Dialog title="2-letter words" onClose={() => setWordsOpen(false)}>
+          <TwoLetterWords words={twoLetterWords} byLast={wordsByLast} onChange={setWordsByLast} />
+        </Dialog>
+      )}
     </div>
   );
 }
